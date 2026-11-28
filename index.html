@@ -2511,6 +2511,18 @@
                 if (rsi <= 30) patterns.push({ text: "💧RSI 과매도(바닥권)", color: "bg-purple-100 text-purple-700 border-purple-200" });
                 else if (rsi >= 70) patterns.push({ text: "🌋RSI 과매수(과열)", color: "bg-rose-100 text-rose-700 border-rose-200" });
                 
+                // 🌟 볼린저 밴드 실시간 터치/돌파 패턴 감지
+                if (tech.bbUpper !== '-' && tech.bbLower !== '-') {
+                    const bbU = parseInt(tech.bbUpper);
+                    const bbL = parseInt(tech.bbLower);
+                    
+                    if (p >= bbU) {
+                        patterns.push({ text: "🔥볼린저 상단 돌파(과열)", color: "bg-orange-100 text-orange-700 border-orange-300" });
+                    } else if (p <= bbL) {
+                        patterns.push({ text: "🎯볼린저 하단 터치(매수찬스)", color: "bg-cyan-100 text-cyan-800 border-cyan-300" });
+                    }
+                }
+                
                 if (patterns.length === 0) patterns.push({ text: "⚖️특이 패턴 없음", color: "bg-slate-100 text-slate-600 border-slate-200" });
                 
                 patternContainer.innerHTML = patterns.map(pt => 
