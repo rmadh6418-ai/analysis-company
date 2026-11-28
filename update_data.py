@@ -7,7 +7,6 @@ from concurrent.futures import ThreadPoolExecutor
 # [새로 추가된 라이브러리들] 주식수와 유동비율 처리를 위해 필요합니다.
 from datetime import datetime
 import pandas as pd
-import pandas_ta as ta  # 🌟 캔들 패턴 분석용 추가
 from bs4 import BeautifulSoup
 
 # ================= KOSPI 200 전체 종목 분류 ================= #
@@ -266,39 +265,32 @@ def fetch_stock_data(name, ticker):
                 macd_val = ema12 - ema26
                 stock_info["tech"]["macd"] = f"{macd_val:,.1f}"
 
-            # 🌟 [새로 추가] pandas_ta를 이용한 캔들 패턴 분석
-            if len(closes) >= 10:
-                # 추출한 OHLCV 데이터로 데이터프레임 생성
-                df = pd.DataFrame({
-                    'open': opens,
-                    'high': highs,
-                    'low': lows,
-                    'close': closes,
-                    'volume': volumes
-                })
-                
+            # 🌟 순수 파이썬 캔들 패턴 분석 (라이브러리 불필요, 초고속 연산)
+            if len(closes) >= 3:
                 pattern_str = ""
-                try:
-                    # 1. 도지(십자)형
-                    doji = df.ta.cdl_pattern(name="doji")
-                    if doji is not None and not doji.empty and doji.iloc[-1].item() != 0:
-                        pattern_str += "도지(십자)형 "
-                        
-                    # 2. 장악형
-                    engulfing = df.ta.cdl_pattern(name="engulfing")
-                    if engulfing is not None and not engulfing.empty:
-                        val = engulfing.iloc[-1].item()
-                        if val == 100: pattern_str += "상승장악형 "
-                        elif val == -100: pattern_str += "하락장악형 "
-                        
-                    # 3. 적삼병 / 흑삼병
-                    three_candles = df.ta.cdl_pattern(name=["3whitesoldiers", "3blackcrows"])
-                    if three_candles is not None and not three_candles.empty:
-                        if three_candles.iloc[-1, 0] == 100: pattern_str += "적삼병 "
-                        elif three_candles.iloc[-1, 1] == -100: pattern_str += "흑삼병 "
-                except Exception as e:
-                    print(f"[{ticker}] 캔들 패턴 분석 에러: {e}")
-                    
+                # 최근 3일치 데이터 (o=시가, c=종가, h=고가, l=저가)
+                o1, c1, h1, l1 = opens[-1], closes[-1], highs[-1], lows[-1]
+                o2, c2, h2, l2 = opens[-2], closes[-2], highs[-2], lows[-2]
+                o3, c3, h3, l3 = opens[-3], closes[-3], highs[-3], lows[-3]
+
+                # 1. 도지(십자)형: 몸통이 전체 캔들 길이의 10% 이하일 때
+                body1 = abs(c1 - o1)
+                range1 = h1 - l1
+                if range1 > 0 and (body1 / range1) < 0.1:
+                    pattern_str += "도지(십자)형 "
+
+                # 2. 장악형: 전일 몸통을 당일 몸통이 완전히 감쌀 때
+                if c2 < o2 and c1 > o1 and c1 > o2 and o1 < c2:
+                    pattern_str += "상승장악형 "
+                elif c2 > o2 and c1 < o1 and c1 < o2 and o1 > c2:
+                    pattern_str += "하락장악형 "
+
+                # 3. 적삼병 / 흑삼병: 3거래일 연속 상승 또는 하락 추세
+                if c1 > o1 and c2 > o2 and c3 > o3 and c1 > c2 > c3:
+                    pattern_str += "적삼병 "
+                elif c1 < o1 and c2 < o2 and c3 < o3 and c1 < c2 < c3:
+                    pattern_str += "흑삼병 "
+
                 if pattern_str.strip():
                     stock_info["chartPattern"] = pattern_str.strip()
     except Exception as e: 
@@ -522,8 +514,8 @@ def fetch_stock_data(name, ticker):
                 break
                 
         stock_info["foreignIncDays"] = consecutive_days
-    except Exception as e:
-        print(f"[{ticker}] 외국인 연속 순매수 수집 실패: {e}")
+    except Exception:
+        pass  # 네이버 API 일시 차단 시 로그 폭탄 방지
     # =========================================================================
     
     return ticker, stock_info
