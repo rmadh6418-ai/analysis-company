@@ -1941,20 +1941,23 @@
                     volNum = parseInt(String(globalQuantData[item.ticker].volume).replace(/,/g, ''));
                 }
 
+                // 외국인 데이터를 먼저 계산하여 상승신호 로직에 활용
+                const fData = getAccurateForeignData(item.ticker);
+                const fRate = fData.rate;
+                const fChange = fData.change;
+
                 let volHtml = '<span class="text-slate-400">-</span>';
                 if (volNum > 0) {
                     let turnoverRate = (floatingShares > 0) ? ((volNum / floatingShares) * 100) : 0;
                     let signalBadge = '';
-                    if (turnoverRate >= threshold) {
-                        signalBadge = `<span class="bg-red-500 text-white text-[10px] font-extrabold px-1.5 py-0.5 rounded ml-1 animate-pulse" title="섹터 기준치(${threshold}%) 돌파">상승신호🚀</span>`;
+                    
+                    // 🌟 1. 상승신호 조건 강화 (회전율 기준치 돌파 + 외인 순매수 + 주가 상승)
+                    if (turnoverRate >= threshold && fChange > 0 && item._changeRate > 0) {
+                        signalBadge = `<span class="bg-red-500 text-white text-[10px] font-extrabold px-1.5 py-0.5 rounded ml-1 animate-pulse" title="회전율 돌파 + 외인 순매수 + 주가 상승">상승신호🚀</span>`;
                     }
                     volHtml = `<div class="font-bold text-slate-800 text-right whitespace-nowrap">${volNum.toLocaleString()}주</div>
                                <div class="text-[11px] text-slate-500 mt-0.5 text-right whitespace-nowrap">회전율: ${turnoverRate.toFixed(2)}% ${signalBadge}</div>`;
                 }
-
-                const fData = getAccurateForeignData(item.ticker);
-                const fRate = fData.rate;
-                const fChange = fData.change;
                 
                 let fIncDays = 0;
                 if (globalQuantData && globalQuantData[item.ticker] && globalQuantData[item.ticker].foreignIncDays) {
@@ -1970,16 +1973,17 @@
                     fireBadge = `<div class="text-[10px] font-extrabold text-purple-700 bg-purple-100 border border-purple-200 rounded px-1.5 py-0.5 mt-1 whitespace-nowrap animate-pulse">🔥${fIncDays}일 연속 순매수</div>`;
                 }
                 
-                const fChangeHtml = `<div class="inline-block text-[10px] font-extrabold px-1.5 py-0.5 rounded border ${fColor} mt-1 whitespace-nowrap">${fArrow}${fChange.toFixed(2)}%p</div>`;
-                
-                // 🌟 [추가] 외국인 실시간 순매수 대금(억) 추정 로직
+                // 🌟 외국인 실시간 순매수 대금(억) 추정 로직
                 const netValueWon = sharesObj.total * (fChange / 100) * currentPriceNum;
                 const netValueEok = Math.round(netValueWon / 100000000);
                 const amtColor = netValueEok > 0 ? 'text-red-600 bg-red-50 border-red-200' : (netValueEok < 0 ? 'text-blue-600 bg-blue-50 border-blue-200' : 'text-slate-500 bg-slate-100 border-slate-200');
                 const amtSign = netValueEok > 0 ? '+' : '';
-                const fAmountHtml = `<div class="inline-block text-[10px] font-extrabold px-1.5 py-0.5 rounded border ${amtColor} mt-1 ml-1 whitespace-nowrap" title="외국인 추정 순매수액">${amtSign}${netValueEok.toLocaleString()}억</div>`;
                 
-                let foreignHtml = `${fRateStr}<div>${fChangeHtml}${fAmountHtml}</div>${fireBadge}`;
+                // 🌟 2. flex-1을 사용하여 두 박스를 동일한 크기로 줄바꿈 없이 나란히 정렬
+                const fChangeHtml = `<div class="flex-1 text-center text-[10px] font-extrabold px-1 py-0.5 rounded border ${fColor} whitespace-nowrap">${fArrow}${fChange.toFixed(2)}%p</div>`;
+                const fAmountHtml = `<div class="flex-1 text-center text-[10px] font-extrabold px-1 py-0.5 rounded border ${amtColor} whitespace-nowrap" title="외국인 추정 순매수액">${amtSign}${netValueEok.toLocaleString()}억</div>`;
+                
+                let foreignHtml = `${fRateStr}<div class="flex justify-center items-center gap-1 mt-1 w-full max-w-[130px] mx-auto">${fChangeHtml}${fAmountHtml}</div>${fireBadge}`;
 
                 let perHtml = '<span class="text-slate-400">-</span>';
                 let pbrHtml = '<span class="text-slate-400">-</span>';
@@ -2202,22 +2206,27 @@
             const fData = getAccurateForeignData(data.ticker);
             document.getElementById('naverForeign').textContent = `${fData.rate.toFixed(2)}%`;
             const fChangeVal = fData.change;
-            let fChangeColor = fChangeVal > 0 ? "text-red-600 bg-red-50 border-red-200" : (fChangeVal < 0 ? "text-blue-600 bg-blue-50 border-blue-200" : "text-slate-500 bg-slate-100 border-slate-200");
-            let fChangeSign = fChangeVal > 0 ? "▲ +" : (fChangeVal < 0 ? "▼ " : "");
-            let fChangeStr = `${fChangeSign}${fChangeVal.toFixed(2)}%p`;
-            document.getElementById('naverForeignChange').innerHTML = `<span class="px-1.5 py-0.5 rounded border ${fChangeColor}">${fChangeStr}</span>`;
-
-            // 🌟 [추가] 대시보드 외국인 실시간 순매수 대금(억) 반영
+            // 🌟 상단 대시보드 외국인 소진율 및 금액 박스 동일 사이즈/나란히 정렬 적용
             const currentPriceNum = parseInt(String(data.price).replace(/,/g, ''), 10) || 0;
             const netValueWon = getAccurateSharesData(data.ticker, currentPriceNum).total * (fChangeVal / 100) * currentPriceNum;
             const netValueEok = Math.round(netValueWon / 100000000);
             
+            let fChangeColor = fChangeVal > 0 ? "text-red-600 bg-red-50 border-red-200" : (fChangeVal < 0 ? "text-blue-600 bg-blue-50 border-blue-200" : "text-slate-500 bg-slate-100 border-slate-200");
+            let fChangeSign = fChangeVal > 0 ? "▲ +" : (fChangeVal < 0 ? "▼ " : "");
+            let fChangeStr = `${fChangeSign}${fChangeVal.toFixed(2)}%p`;
+            
             let fAmtColor = netValueEok > 0 ? "text-red-600 bg-red-50 border-red-200" : (netValueEok < 0 ? "text-blue-600 bg-blue-50 border-blue-200" : "text-slate-500 bg-slate-100 border-slate-200");
             let fAmtSign = netValueEok > 0 ? "+" : "";
+            let fAmtStr = `${fAmtSign}${netValueEok.toLocaleString()}억`;
+
+            // flex-1 속성을 주입하여 부모(가로배열 묶음) 안에서 5:5로 꽉 차게 변경
+            document.getElementById('naverForeignChange').className = `flex-1 text-[11px] font-bold text-center px-1 py-0.5 rounded border ${fChangeColor} whitespace-nowrap`;
+            document.getElementById('naverForeignChange').innerHTML = fChangeStr;
             
             const foreignAmountEl = document.getElementById('naverForeignAmount');
             if (foreignAmountEl) {
-                foreignAmountEl.innerHTML = `<span class="px-1.5 py-0.5 rounded border ${fAmtColor}" title="추정 순매수액">${fAmtSign}${netValueEok.toLocaleString()}억</span>`;
+                foreignAmountEl.className = `flex-1 text-[11px] font-bold text-center px-1 py-0.5 rounded border ${fAmtColor} whitespace-nowrap`;
+                foreignAmountEl.innerHTML = fAmtStr;
             }
 
             document.getElementById('fnPer').textContent = data.per && data.per !== "-" ? `${data.per}배` : "N/A";
