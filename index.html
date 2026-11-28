@@ -412,6 +412,13 @@
                         <p id="uiMa60Value" class="text-lg font-extrabold text-slate-800">-</p>
                     </div>
                 </div>
+                <!-- 👇 알고리즘 패턴 감지 박스 추가 👇 -->
+                <div class="mt-3 bg-indigo-50/50 p-3 rounded-lg border border-indigo-100 flex items-center gap-3">
+                    <span class="text-[11px] font-bold text-indigo-800 shrink-0">📊 알고리즘 패턴 감지:</span>
+                    <div id="chartPatternBadges" class="flex flex-wrap gap-1.5">
+                        <span class="text-[11px] text-slate-500">분석 대기중...</span>
+                    </div>
+                </div>
             </div>
 
             <!-- 🌟 실시간 트레이딩뷰 캔들 차트 -->
@@ -2473,6 +2480,45 @@
             document.getElementById('uiMacdValue').textContent = tech.macd !== '-' ? tech.macd : "데이터 부족";
             document.getElementById('uiMa20Value').textContent = tech.ma20 !== '-' ? tech.ma20 + "원" : "데이터 부족";
             document.getElementById('uiMa60Value').textContent = tech.ma60 !== '-' ? tech.ma60 + "원" : "데이터 부족";
+            // 🌟 실시간 알고리즘 차트 패턴 분석 및 파이썬 캔들 패턴 연동
+            const patternContainer = document.getElementById('chartPatternBadges');
+            let patterns = [];
+            
+            // 1. 파이썬 봇(백엔드)에서 수집한 캔들 패턴이 있다면 가장 먼저 뱃지로 추가 (방법 2 연동용)
+            if (data.chartPattern && data.chartPattern !== "특이 캔들 없음") {
+                const cPatterns = data.chartPattern.split(' ');
+                cPatterns.forEach(cp => {
+                    if (cp.trim()) patterns.push({ text: `🕯️${cp}`, color: "bg-amber-100 text-amber-800 border-amber-300" });
+                });
+            }
+
+            // 2. 프론트엔드 지표 기반 추세 패턴 분석
+            if (tech.ma5 !== '-' && tech.ma20 !== '-') {
+                const p = parseInt(String(ld.price).replace(/,/g, '')) || 0;
+                const m5 = parseInt(String(tech.ma5).replace(/,/g, ''));
+                const m20 = parseInt(String(tech.ma20).replace(/,/g, ''));
+                const m60 = parseInt(String(tech.ma60).replace(/,/g, ''));
+                const rsi = parseFloat(tech.rsi);
+                
+                // 추세 및 크로스 패턴
+                if (m5 > m20 && m20 > m60) patterns.push({ text: "🔥완벽 정배열(상승)", color: "bg-red-100 text-red-700 border-red-200" });
+                else if (m5 < m20 && m20 < m60) patterns.push({ text: "❄️역배열(하락)", color: "bg-blue-100 text-blue-700 border-blue-200" });
+                
+                if (p > m20 && m5 <= m20) patterns.push({ text: "🚀20일선 돌파", color: "bg-emerald-100 text-emerald-700 border-emerald-200" });
+                else if (p < m20 && m5 >= m20) patterns.push({ text: "⚠️20일선 이탈", color: "bg-slate-200 text-slate-700 border-slate-300" });
+
+                // 보조지표 패턴
+                if (rsi <= 30) patterns.push({ text: "💧RSI 과매도(바닥권)", color: "bg-purple-100 text-purple-700 border-purple-200" });
+                else if (rsi >= 70) patterns.push({ text: "🌋RSI 과매수(과열)", color: "bg-rose-100 text-rose-700 border-rose-200" });
+                
+                if (patterns.length === 0) patterns.push({ text: "⚖️특이 패턴 없음", color: "bg-slate-100 text-slate-600 border-slate-200" });
+                
+                patternContainer.innerHTML = patterns.map(pt => 
+                    `<span class="text-[11px] font-extrabold px-2 py-0.5 rounded border ${pt.color} shadow-sm">${pt.text}</span>`
+                ).join('');
+            } else {
+                patternContainer.innerHTML = `<span class="text-[11px] text-slate-500">데이터 부족</span>`;
+            }
 
             aiParsedStrategy = {};
             const aiFields = ['aiBuyDown1', 'aiBuyDown2', 'aiBuyDown3', 'aiBuyUp1', 'aiBuyUp2', 'aiBuyUp3', 'aiSellProfit1', 'aiSellProfit2', 'aiSellProfit3', 'aiSellLoss1', 'aiSellLoss2', 'aiSellLoss3'];
