@@ -20,7 +20,7 @@ jobs:
       - name: 🐍 Python 환경 세팅
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.11'
 
       - name: 📦 필요 라이브러리 설치
         # 🔥 새로 추가된 파이썬 코드 구동을 위해 pandas, pykrx를 추가로 설치합니다.
