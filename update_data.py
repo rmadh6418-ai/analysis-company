@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import pandas as pd
 from bs4 import BeautifulSoup
+import math  # 🌟 볼린저밴드 연산용 추가
 
 # ================= KOSPI 200 전체 종목 분류 ================= #
 KOSPI200_SECTORS = {
@@ -179,7 +180,7 @@ def fetch_stock_data(name, ticker):
         "freeFloatUpdatedAt": None, "floatingSharesMethod": None, "freeFloatUrl": None,
         "peg": "N/A", "pegDesc": "EPS 부족",
         "chartPattern": "특이 캔들 없음",  # 🌟 캔들 패턴 저장 공간 추가
-        "tech": {"ma5": "-", "ma20": "-", "ma33": "-", "ma60": "-", "ma120": "-", "rsi": "-", "macd": "-"},
+        "tech": {"ma5": "-", "ma20": "-", "ma33": "-", "ma60": "-", "ma120": "-", "rsi": "-", "macd": "-", "bbUpper": "-", "bbLower": "-"},
         "finance": { "years": [], "revs": [], "ops": [], "opMs": [], "npMs": [], "debts": [], "epss": [] }
     }
     
@@ -230,7 +231,17 @@ def fetch_stock_data(name, ticker):
         
         if len(closes) > 0:
             if len(closes) >= 5: stock_info["tech"]["ma5"] = f"{int(sum(closes[-5:]) / 5):,}"
-            if len(closes) >= 20: stock_info["tech"]["ma20"] = f"{int(sum(closes[-20:]) / 20):,}"
+            
+            if len(closes) >= 20: 
+                ma20 = sum(closes[-20:]) / 20
+                stock_info["tech"]["ma20"] = f"{int(ma20):,}"
+                
+                # 🌟 볼린저 밴드 (20, 2) 계산
+                variance = sum((x - ma20) ** 2 for x in closes[-20:]) / 20
+                std_dev = math.sqrt(variance)
+                stock_info["tech"]["bbUpper"] = int(ma20 + (std_dev * 2))
+                stock_info["tech"]["bbLower"] = int(ma20 - (std_dev * 2))
+                
             if len(closes) >= 33: stock_info["tech"]["ma33"] = f"{int(sum(closes[-33:]) / 33):,}"
             if len(closes) >= 60: stock_info["tech"]["ma60"] = f"{int(sum(closes[-60:]) / 60):,}"
             if len(closes) >= 120: stock_info["tech"]["ma120"] = f"{int(sum(closes[-120:]) / 120):,}"
@@ -290,6 +301,19 @@ def fetch_stock_data(name, ticker):
                     pattern_str += "적삼병 "
                 elif c1 < o1 and c2 < o2 and c3 < o3 and c1 < c2 < c3:
                     pattern_str += "흑삼병 "
+
+                # 🌟 4. 망치형(Hammer) / 역망치형(Shooting Star)
+                body1 = abs(c1 - o1)
+                lower_shadow1 = min(o1, c1) - l1
+                upper_shadow1 = h1 - max(o1, c1)
+                
+                if body1 > 0:
+                    # 밑꼬리가 몸통의 2배 이상, 윗꼬리는 매우 짧음 (망치형: 바닥권 반등 신호)
+                    if lower_shadow1 >= body1 * 2.0 and upper_shadow1 <= body1 * 0.5:
+                        pattern_str += "망치형(양봉) " if c1 > o1 else "망치형(음봉) "
+                    # 윗꼬리가 몸통의 2배 이상, 밑꼬리는 매우 짧음 (역망치/유성형: 단기 고점 신호)
+                    elif upper_shadow1 >= body1 * 2.0 and lower_shadow1 <= body1 * 0.5:
+                        pattern_str += "역망치형(양봉) " if c1 > o1 else "유성형(음봉) "
 
                 if pattern_str.strip():
                     stock_info["chartPattern"] = pattern_str.strip()
