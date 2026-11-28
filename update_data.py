@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 # [새로 추가된 라이브러리들] 주식수와 유동비율 처리를 위해 필요합니다.
 from datetime import datetime
 import pandas as pd
+import pandas_ta as ta  # 🌟 캔들 패턴 분석용 추가
 from bs4 import BeautifulSoup
 
 # ================= KOSPI 200 전체 종목 분류 ================= #
@@ -178,6 +179,7 @@ def fetch_stock_data(name, ticker):
         "freeFloatSource": None, "freeFloatStatus": "NOT_COLLECTED",
         "freeFloatUpdatedAt": None, "floatingSharesMethod": None, "freeFloatUrl": None,
         "peg": "N/A", "pegDesc": "EPS 부족",
+        "chartPattern": "특이 캔들 없음",  # 🌟 캔들 패턴 저장 공간 추가
         "tech": {"ma5": "-", "ma20": "-", "ma33": "-", "ma60": "-", "ma120": "-", "rsi": "-", "macd": "-"},
         "finance": { "years": [], "revs": [], "ops": [], "opMs": [], "npMs": [], "debts": [], "epss": [] }
     }
@@ -215,12 +217,17 @@ def fetch_stock_data(name, ticker):
         chart_url = f"https://fchart.stock.naver.com/sise.nhn?symbol={ticker}&timeframe=day&count=150&requestType=0"
         chart_res = session.get(chart_url, timeout=5).text
         
-        closes = []
+        # 🌟 시가, 고가, 저가, 종가, 거래량을 모두 담을 리스트 준비
+        opens, highs, lows, closes, volumes = [], [], [], [], []
         for line in chart_res.split('\n'):
             if '<item data=' in line:
                 data_str = line.split('"')[1]
-                close_price = float(data_str.split('|')[4])
-                closes.append(close_price)
+                parts = data_str.split('|')
+                opens.append(float(parts[1]))
+                highs.append(float(parts[2]))
+                lows.append(float(parts[3]))
+                closes.append(float(parts[4]))
+                volumes.append(float(parts[5]))
         
         if len(closes) > 0:
             if len(closes) >= 5: stock_info["tech"]["ma5"] = f"{int(sum(closes[-5:]) / 5):,}"
@@ -258,6 +265,42 @@ def fetch_stock_data(name, ticker):
                 ema26 = get_ema(closes, 26)
                 macd_val = ema12 - ema26
                 stock_info["tech"]["macd"] = f"{macd_val:,.1f}"
+
+            # 🌟 [새로 추가] pandas_ta를 이용한 캔들 패턴 분석
+            if len(closes) >= 10:
+                # 추출한 OHLCV 데이터로 데이터프레임 생성
+                df = pd.DataFrame({
+                    'open': opens,
+                    'high': highs,
+                    'low': lows,
+                    'close': closes,
+                    'volume': volumes
+                })
+                
+                pattern_str = ""
+                try:
+                    # 1. 도지(십자)형
+                    doji = df.ta.cdl_pattern(name="doji")
+                    if doji is not None and not doji.empty and doji.iloc[-1].item() != 0:
+                        pattern_str += "도지(십자)형 "
+                        
+                    # 2. 장악형
+                    engulfing = df.ta.cdl_pattern(name="engulfing")
+                    if engulfing is not None and not engulfing.empty:
+                        val = engulfing.iloc[-1].item()
+                        if val == 100: pattern_str += "상승장악형 "
+                        elif val == -100: pattern_str += "하락장악형 "
+                        
+                    # 3. 적삼병 / 흑삼병
+                    three_candles = df.ta.cdl_pattern(name=["3whitesoldiers", "3blackcrows"])
+                    if three_candles is not None and not three_candles.empty:
+                        if three_candles.iloc[-1, 0] == 100: pattern_str += "적삼병 "
+                        elif three_candles.iloc[-1, 1] == -100: pattern_str += "흑삼병 "
+                except Exception as e:
+                    print(f"[{ticker}] 캔들 패턴 분석 에러: {e}")
+                    
+                if pattern_str.strip():
+                    stock_info["chartPattern"] = pattern_str.strip()
     except Exception as e: 
         print(f"[{ticker}] 기술적 지표 연산 중 오류 발생: {e}")
 
