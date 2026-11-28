@@ -1989,13 +1989,13 @@
                 let pbrHtml = '<span class="text-slate-400">-</span>';
                 
                 if (globalQuantData && globalQuantData[item.ticker]) {
-                    const perVal = parseFloat(globalQuantData[item.ticker].per);
+                    const perVal = parseFloat(String(globalQuantData[item.ticker].per).replace(/,/g, ''));
                     if (!isNaN(perVal)) {
                         const evalPer = evaluateValuation(item.ticker, 'per', perVal);
                         perHtml = `<span class="inline-block w-16 text-center px-1 py-0.5 rounded border text-[11px] font-bold whitespace-nowrap ${evalPer.color}" title="${evalPer.text}">${perVal}배</span>`;
                     }
 
-                    const pbrVal = parseFloat(globalQuantData[item.ticker].pbr);
+                    const pbrVal = parseFloat(String(globalQuantData[item.ticker].pbr).replace(/,/g, ''));
                     if (!isNaN(pbrVal)) {
                         const evalPbr = evaluateValuation(item.ticker, 'pbr', pbrVal);
                         pbrHtml = `<span class="inline-block w-16 text-center px-1 py-0.5 rounded border text-[11px] font-bold whitespace-nowrap ${evalPbr.color}" title="${evalPbr.text}">${pbrVal}배</span>`;
@@ -2240,7 +2240,7 @@
 
             let perEvalText = "", perEvalColor = "";
             if (data.per && data.per !== "-" && data.per !== "N/A") {
-                const perVal = parseFloat(data.per);
+                const perVal = parseFloat(String(data.per).replace(/,/g, ''));
                 const evalPer = evaluateValuation(lastFetchedData.ticker, 'per', perVal);
                 perEvalText = evalPer.text;
                 perEvalColor = evalPer.color;
@@ -2251,7 +2251,7 @@
 
             let pbrEvalText = "", pbrEvalColor = "";
             if (data.pbr && data.pbr !== "-" && data.pbr !== "N/A") {
-                const pbrVal = parseFloat(data.pbr);
+                const pbrVal = parseFloat(String(data.pbr).replace(/,/g, ''));
                 const evalPbr = evaluateValuation(lastFetchedData.ticker, 'pbr', pbrVal);
                 pbrEvalText = evalPbr.text;
                 pbrEvalColor = evalPbr.color;
@@ -2587,8 +2587,8 @@
 
             const currentPriceStr = String(lastFetchedData.price).replace(/,/g, '').replace(/원/g, '');
             const currentPrice = parseFloat(currentPriceStr);
-            const currentPer = parseFloat(lastFetchedData.per);
-            const currentPbr = parseFloat(lastFetchedData.pbr);
+            const currentPer = parseFloat(String(lastFetchedData.per).replace(/,/g, ''));
+            const currentPbr = parseFloat(String(lastFetchedData.pbr).replace(/,/g, ''));
 
             if (!isNaN(currentPrice) && currentPrice > 0) {
                 let baseEps = (!isNaN(currentPer) && currentPer > 0) ? (currentPrice / currentPer) : NaN;
