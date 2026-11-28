@@ -2,3 +2,4 @@ pandas
 requests
 beautifulsoup4
 pykrx
+pandas_ta
