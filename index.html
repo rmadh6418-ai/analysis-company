@@ -2494,7 +2494,7 @@
 
             // 2. 프론트엔드 지표 기반 추세 패턴 분석
             if (tech.ma5 !== '-' && tech.ma20 !== '-') {
-                const p = parseInt(String(ld.price).replace(/,/g, '')) || 0;
+                const p = parseInt(String(data.price).replace(/,/g, '')) || 0;
                 const m5 = parseInt(String(tech.ma5).replace(/,/g, ''));
                 const m20 = parseInt(String(tech.ma20).replace(/,/g, ''));
                 const m60 = parseInt(String(tech.ma60).replace(/,/g, ''));
