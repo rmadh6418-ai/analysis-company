@@ -379,9 +379,12 @@
                         <p id="naverMarketCap" class="text-lg xl:text-2xl font-extrabold text-slate-700 mb-0 whitespace-nowrap tracking-tighter">-</p>
                     </div>
                     <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 text-center flex flex-col justify-center h-full">
-                        <p class="text-xs font-semibold text-slate-400 mb-1">외국인 소진율</p>
-                        <p id="naverForeign" class="text-2xl font-extrabold text-slate-700 mb-0">-</p>
-                        <div id="naverForeignChange" class="text-[11px] font-bold mt-1"></div>
+                        <p class="text-xs font-semibold text-slate-400 mb-1">외인 소진율 (순매수)</p>
+                        <p id="naverForeign" class="text-xl font-extrabold text-slate-700 mb-0">-</p>
+                        <div class="flex items-center justify-center gap-1 mt-1">
+                            <div id="naverForeignChange" class="text-[11px] font-bold"></div>
+                            <div id="naverForeignAmount" class="text-[11px] font-bold"></div>
+                        </div>
                     </div>
                     <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 text-center flex flex-col justify-center h-full">
                         <p class="text-xs font-semibold text-slate-400 mb-1">총발행주식수</p>
@@ -1968,7 +1971,15 @@
                 }
                 
                 const fChangeHtml = `<div class="inline-block text-[10px] font-extrabold px-1.5 py-0.5 rounded border ${fColor} mt-1 whitespace-nowrap">${fArrow}${fChange.toFixed(2)}%p</div>`;
-                let foreignHtml = `${fRateStr}${fChangeHtml}${fireBadge}`;
+                
+                // 🌟 [추가] 외국인 실시간 순매수 대금(억) 추정 로직
+                const netValueWon = sharesObj.total * (fChange / 100) * currentPriceNum;
+                const netValueEok = Math.round(netValueWon / 100000000);
+                const amtColor = netValueEok > 0 ? 'text-red-600 bg-red-50 border-red-200' : (netValueEok < 0 ? 'text-blue-600 bg-blue-50 border-blue-200' : 'text-slate-500 bg-slate-100 border-slate-200');
+                const amtSign = netValueEok > 0 ? '+' : '';
+                const fAmountHtml = `<div class="inline-block text-[10px] font-extrabold px-1.5 py-0.5 rounded border ${amtColor} mt-1 ml-1 whitespace-nowrap" title="외국인 추정 순매수액">${amtSign}${netValueEok.toLocaleString()}억</div>`;
+                
+                let foreignHtml = `${fRateStr}<div>${fChangeHtml}${fAmountHtml}</div>${fireBadge}`;
 
                 let perHtml = '<span class="text-slate-400">-</span>';
                 let pbrHtml = '<span class="text-slate-400">-</span>';
@@ -2194,7 +2205,20 @@
             let fChangeColor = fChangeVal > 0 ? "text-red-600 bg-red-50 border-red-200" : (fChangeVal < 0 ? "text-blue-600 bg-blue-50 border-blue-200" : "text-slate-500 bg-slate-100 border-slate-200");
             let fChangeSign = fChangeVal > 0 ? "▲ +" : (fChangeVal < 0 ? "▼ " : "");
             let fChangeStr = `${fChangeSign}${fChangeVal.toFixed(2)}%p`;
-            document.getElementById('naverForeignChange').innerHTML = `<span class="px-2 py-0.5 rounded border ${fChangeColor}">${fChangeStr}</span>`;
+            document.getElementById('naverForeignChange').innerHTML = `<span class="px-1.5 py-0.5 rounded border ${fChangeColor}">${fChangeStr}</span>`;
+
+            // 🌟 [추가] 대시보드 외국인 실시간 순매수 대금(억) 반영
+            const currentPriceNum = parseInt(String(data.price).replace(/,/g, ''), 10) || 0;
+            const netValueWon = getAccurateSharesData(data.ticker, currentPriceNum).total * (fChangeVal / 100) * currentPriceNum;
+            const netValueEok = Math.round(netValueWon / 100000000);
+            
+            let fAmtColor = netValueEok > 0 ? "text-red-600 bg-red-50 border-red-200" : (netValueEok < 0 ? "text-blue-600 bg-blue-50 border-blue-200" : "text-slate-500 bg-slate-100 border-slate-200");
+            let fAmtSign = netValueEok > 0 ? "+" : "";
+            
+            const foreignAmountEl = document.getElementById('naverForeignAmount');
+            if (foreignAmountEl) {
+                foreignAmountEl.innerHTML = `<span class="px-1.5 py-0.5 rounded border ${fAmtColor}" title="추정 순매수액">${fAmtSign}${netValueEok.toLocaleString()}억</span>`;
+            }
 
             document.getElementById('fnPer').textContent = data.per && data.per !== "-" ? `${data.per}배` : "N/A";
             document.getElementById('fnFwdPer').textContent = `12M Fwd PER: ${data.fwdPer && data.fwdPer !== "-" ? data.fwdPer + '배' : 'N/A'}`;
