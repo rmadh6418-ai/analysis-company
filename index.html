@@ -2484,11 +2484,28 @@
             const patternContainer = document.getElementById('chartPatternBadges');
             let patterns = [];
             
-            // 1. 파이썬 봇(백엔드)에서 수집한 캔들 패턴이 있다면 가장 먼저 뱃지로 추가 (방법 2 연동용)
+            // 1. 파이썬 봇(백엔드) 캔들 패턴 연동 및 "가짜 도지형" 방지 스마트 필터링
             if (data.chartPattern && data.chartPattern !== "특이 캔들 없음") {
                 const cPatterns = data.chartPattern.split(' ');
+                
+                // 현재 주가의 실시간 등락률을 숫자로 변환 (예: "+2.5%" -> 2.5)
+                let rtChangeNum = 0;
+                if (livePortfolioChanges[ticker]) {
+                    rtChangeNum = Math.abs(parseFloat(livePortfolioChanges[ticker].text.replace(/[^0-9.]/g, ''))) || 0;
+                } else {
+                    rtChangeNum = Math.abs(parseFloat(String(data.changeRate).replace(/[^0-9.]/g, ''))) || 0;
+                }
+    
                 cPatterns.forEach(cp => {
-                    if (cp.trim()) patterns.push({ text: `🕯️${cp}`, color: "bg-amber-100 text-amber-800 border-amber-300" });
+                    const patternName = cp.trim();
+                    if (patternName) {
+                        // '도지', '십자', '스피닝탑' 단어가 포함되어 있는데 주가가 1% 이상 크게 움직였다면 무시!
+                        if ((patternName.includes('도지') || patternName.includes('십자') || patternName.includes('스피닝탑')) && rtChangeNum >= 1.0) {
+                            return; // 가짜 패턴 방어
+                        }
+                        
+                        patterns.push({ text: `🕯️${patternName}`, color: "bg-amber-100 text-amber-800 border-amber-300" });
+                    }
                 });
             }
 
