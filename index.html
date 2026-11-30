@@ -3664,6 +3664,32 @@ ${text}`;
         // ==============================================================
         // 2. 실시간 전광판 (지수 실시간 + 글로벌 매크로 연동 + 미국/아시아 증시)
         // ==============================================================
+        // 🌟 전광판 클릭 시 트레이딩뷰 팝업 띄우는 함수 추가
+        function openTickerTradingView(label) {
+            let symbol = "";
+            switch(label) {
+                case 'KOSPI': symbol = "KRX:KOSPI"; break;
+                case 'KOSDAQ': symbol = "KRX:KOSDAQ"; break;
+                case '원/달러': symbol = "FX_IDC:USDKRW"; break;
+                case '엔/원(100)': symbol = "FX_IDC:JPYKRW"; break;
+                case '미국채 10년': symbol = "TVC:US10Y"; break;
+                case '미국채 30년': symbol = "TVC:US30Y"; break;
+                case 'WTI 국제유가': symbol = "TVC:USOIL"; break;
+                case '순금 1돈': symbol = "TVC:GOLD"; break;
+                case '은 1돈': symbol = "TVC:SILVER"; break;
+                case '나스닥': symbol = "NASDAQ:NDX"; break;
+                case 'S&P 500': symbol = "SP:SPX"; break;
+                case '다우존스': symbol = "DJ:DJI"; break;
+                case '필라델피아 반도체': symbol = "TVC:SOX"; break;
+                case '니케이 225': symbol = "TVC:NI225"; break;
+                case '대만 가권': symbol = "TWSE:TAIEX"; break;
+                case 'VIX 지수': symbol = "CBOE:VIX"; break;
+                default: return; // 매칭 안되는 항목(예: 공포지수 등)은 클릭 안됨
+            }
+            const url = `https://kr.tradingview.com/chart/?symbol=${symbol}`;
+            window.open(url, '_blank', 'width=1300,height=800,menubar=no,toolbar=no,location=no,status=no,scrollbars=yes');
+        }
+        
         async function updateRealtimeMacro() {
             let tickerHtml = '';
             
@@ -3681,7 +3707,7 @@ ${text}`;
                         const label = d.cd === 'KOSPI' ? 'KOSPI' : 'KOSDAQ';
                         
                         tickerHtml += `
-                            <div class="ticker-item">
+                            <div class="ticker-item cursor-pointer hover:bg-slate-800 px-2 py-1 rounded transition" onclick="openTickerTradingView('${label}')">
                                 <span class="text-slate-400">${label}</span>
                                 <span class="ticker-val ${colorClass}">${price}</span>
                                 <span class="${colorClass} text-[11px] ml-1">${sign}${rate}%</span>
@@ -3717,7 +3743,7 @@ ${text}`;
                         const rateStr = match ? match[1] : badgeText.split('(')[0].trim();
 
                         return `
-                            <div class="ticker-item">
+                            <div class="ticker-item cursor-pointer hover:bg-slate-800 px-2 py-1 rounded transition" onclick="openTickerTradingView('${label}')">
                                 <span class="text-slate-400">${label}</span>
                                 <span class="ticker-val ${colorClass}">${val}</span>
                                 <span class="${colorClass} text-[11px] ml-1">${rateStr}</span>
@@ -3778,7 +3804,7 @@ ${text}`;
                         }
 
                         return `
-                            <div class="ticker-item">
+                            <div class="ticker-item cursor-pointer hover:bg-slate-800 px-2 py-1 rounded transition" onclick="openTickerTradingView('${displayLabel}')">
                                 <span class="text-slate-400">${displayLabel}</span>
                                 <span class="ticker-val ${colorClass}">${val}</span>
                                 <span class="${colorClass} text-[11px] ml-1">${rateStr}</span>
