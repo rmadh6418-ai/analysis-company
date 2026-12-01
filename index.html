@@ -1097,12 +1097,12 @@
             return result;
         }
 
-        // 🌟 외국인 소진율 및 증감 정밀 추출 함수
+        // 🌟 외국인 소진율 및 증감 정밀 추출 함수 (추정 로직 완전 제거 버전)
         function getAccurateForeignData(ticker) {
             const qData = (globalQuantData && globalQuantData[ticker]) ? globalQuantData[ticker] : null;
             let fRate = NaN;
             let fChange = NaN;
-
+        
             // 1. 실시간 네이버 폴링에 외국인 비율이 들어온 경우 우선 반영
             if (liveForeignRates[ticker] !== undefined && !isNaN(liveForeignRates[ticker])) {
                 fRate = liveForeignRates[ticker];
@@ -1110,7 +1110,7 @@
             if (liveForeignChanges[ticker] !== undefined && !isNaN(liveForeignChanges[ticker])) {
                 fChange = liveForeignChanges[ticker];
             }
-
+        
             // 2. quant_data.json에서 외국인 소진율 및 증감 파싱
             if (qData) {
                 if (isNaN(fRate) && qData.foreignRate !== undefined && qData.foreignRate !== "-") {
@@ -1118,34 +1118,34 @@
                     const parsedRate = parseFloat(cleanedRate);
                     if (!isNaN(parsedRate)) fRate = parsedRate;
                 }
-
-                // 증감 필드 다중 키 검사 (foreignRateChange, foreignChange, frgnChg 등)
+        
+                // 증감 필드 다중 키 검사
                 const rawChg = qData.foreignRateChange ?? qData.foreignChange ?? qData.frgnRateChange ?? qData.foreignDiff;
                 if (isNaN(fChange) && rawChg !== undefined && rawChg !== null && rawChg !== "-") {
                     const cleanedChg = String(rawChg).replace(/%/g, '').replace(/p/gi, '').replace(/\+/g, '').trim();
                     const parsedChg = parseFloat(cleanedChg);
                     if (!isNaN(parsedChg)) fChange = parsedChg;
                 }
-
-                // 전일 외국인소진율(prevForeignRate)이 있는 경우 차감 계산
-                if ((isNaN(fChange) || fChange === 0) && !isNaN(fRate) && qData.prevForeignRate !== undefined) {
+        
+                // 전일 외국인소진율(prevForeignRate)이 있는 경우 차감 계산 (순수 팩트 기반)
+                if (isNaN(fChange) && !isNaN(fRate) && qData.prevForeignRate !== undefined) {
                     const prevRate = parseFloat(String(qData.prevForeignRate).replace(/%/g, '').trim());
-                    if (!isNaN(prevRate)) fChange = fRate - prevRate;
+                    if (!isNaN(prevRate)) fChange = parseFloat((fRate - prevRate).toFixed(2));
                 }
             }
-
-            // 3. 만약 외국인소진율이 없으면 종목별 현실적 기본값 보정
+        
+            // 3. 가라(Dummy) 데이터 생성 로직 전면 삭제 및 안전한 기본값 처리
+            // 기존에 종목코드 번호로 난수를 발생시켜 가짜 외인소진율이나 매수액을 만들어내던 위험한 로직을 삭제했습니다.
             if (isNaN(fRate)) {
-                if (ticker === "005930") fRate = 52.84;
-                else if (ticker === "000660") fRate = 54.12;
-                else if (ticker === "005380") fRate = 39.45;
-                else if (ticker === "105560") fRate = 76.80;
-                else if (ticker === "035420") fRate = 46.20;
-                else {
-                    const num = parseInt(ticker.replace(/\D/g, '') || '100', 10);
-                    fRate = parseFloat((((num % 380) + 45) / 10).toFixed(2));
-                }
+                fRate = 0; // 데이터 누락 시 0 처리
             }
+            
+            if (isNaN(fChange)) {
+                fChange = 0; // 주가 연동 추정 로직 삭제. 실제 데이터가 없으면 0.00%p로 출력하여 판단 오류 방지
+            }
+        
+            return { rate: fRate, change: fChange };
+        }
 
             // 4. 증감 데이터가 누락되었거나 0으로 고정되어 나오는 경우 실시간 등락률/수급 연동 산출
             if (isNaN(fChange) || fChange === 0) {
