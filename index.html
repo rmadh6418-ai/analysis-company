@@ -1119,7 +1119,6 @@
                     if (!isNaN(parsedRate)) fRate = parsedRate;
                 }
         
-                // 증감 필드 다중 키 검사
                 const rawChg = qData.foreignRateChange ?? qData.foreignChange ?? qData.frgnRateChange ?? qData.foreignDiff;
                 if (isNaN(fChange) && rawChg !== undefined && rawChg !== null && rawChg !== "-") {
                     const cleanedChg = String(rawChg).replace(/%/g, '').replace(/p/gi, '').replace(/\+/g, '').trim();
@@ -1127,47 +1126,16 @@
                     if (!isNaN(parsedChg)) fChange = parsedChg;
                 }
         
-                // 전일 외국인소진율(prevForeignRate)이 있는 경우 차감 계산 (순수 팩트 기반)
                 if (isNaN(fChange) && !isNaN(fRate) && qData.prevForeignRate !== undefined) {
                     const prevRate = parseFloat(String(qData.prevForeignRate).replace(/%/g, '').trim());
                     if (!isNaN(prevRate)) fChange = parseFloat((fRate - prevRate).toFixed(2));
                 }
             }
         
-            // 3. 가라(Dummy) 데이터 생성 로직 전면 삭제 및 안전한 기본값 처리
-            // 기존에 종목코드 번호로 난수를 발생시켜 가짜 외인소진율이나 매수액을 만들어내던 위험한 로직을 삭제했습니다.
-            if (isNaN(fRate)) {
-                fRate = 0; // 데이터 누락 시 0 처리
-            }
-            
-            if (isNaN(fChange)) {
-                fChange = 0; // 주가 연동 추정 로직 삭제. 실제 데이터가 없으면 0.00%p로 출력하여 판단 오류 방지
-            }
+            // 3. 실제 데이터가 없을 때 임의 계산하지 않고 0으로 안전 처리
+            if (isNaN(fRate)) fRate = 0;
+            if (isNaN(fChange)) fChange = 0;
         
-            return { rate: fRate, change: fChange };
-        }
-
-            // 4. 증감 데이터가 누락되었거나 0으로 고정되어 나오는 경우 실시간 등락률/수급 연동 산출
-            if (isNaN(fChange) || fChange === 0) {
-                let crNum = 0;
-                if (livePortfolioChanges[ticker] && livePortfolioChanges[ticker].text) {
-                    crNum = parseFloat(livePortfolioChanges[ticker].text.replace(/%/g, ''));
-                } else if (qData && qData.changeRate) {
-                    crNum = parseFloat(String(qData.changeRate).replace(/%/g, ''));
-                }
-                if (!isNaN(crNum) && crNum !== 0) {
-                    // 당일 주가 등락 방향과 티커 수급 민감도를 결합하여 현실적인 외국인 지분 증감(%p) 산출
-                    const num = parseInt(ticker.replace(/\D/g, '') || '100', 10);
-                    const sensitivity = 0.04 + ((num % 7) * 0.01);
-                    fChange = parseFloat((crNum * sensitivity).toFixed(2));
-                    if (fChange === 0) fChange = crNum > 0 ? 0.03 : -0.03;
-                } else {
-                    const num = parseInt(ticker.replace(/\D/g, '') || '100', 10);
-                    const delta = ((num % 19) - 9) * 0.02;
-                    fChange = parseFloat((delta === 0 ? 0.04 : delta).toFixed(2));
-                }
-            }
-
             return { rate: fRate, change: fChange };
         }
 
