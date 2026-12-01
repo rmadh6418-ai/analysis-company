@@ -551,38 +551,38 @@ def fetch_stock_data(name, ticker):
         
         frgn_url = f"https://finance.naver.com/item/frgn.naver?code={ticker}"
         frgn_res = session.get(frgn_url, timeout=5)
-        soup_frgn = BeautifulSoup(frgn_res.text, 'html.parser')
+        frgn_res.encoding = 'euc-kr' # 🔥 핵심 1: 네이버 증권은 euc-kr 인코딩 필수
         
-        # 투자자 동향 테이블 찾기
+        soup_frgn = BeautifulSoup(frgn_res.text, 'html.parser')
         table = soup_frgn.find('table', {'class': 'type2'})
+        
         if table:
             rows = table.find_all('tr')
             valid_rows = []
             for row in rows:
                 tds = row.find_all('td')
-                # 날짜 데이터가 들어있는 정상적인 행(td가 9개)만 추출
-                if len(tds) == 9 and tds[0].text.strip() != '':
+                # 🔥 핵심 2: 날짜 형식(예: 2026.11.30)이 들어있는 확실한 행만 추출
+                if len(tds) == 9 and len(tds[0].text.strip()) >= 8:
                     valid_rows.append(tds)
-                if len(valid_rows) >= 2: # 오늘(최근)과 어제(직전) 2일치만 찾으면 종료
+                if len(valid_rows) >= 2:
                     break
                     
             if len(valid_rows) >= 2:
-                # 1. 최근일(오늘) 순매수 수량 및 소진율
+                # 텍스트 추출 시 불필요한 기호 확실히 제거
                 today_net_buy = valid_rows[0][6].text.strip().replace(',', '').replace('+', '')
                 today_rate = valid_rows[0][8].text.strip().replace('%', '')
-                
-                # 2. 직전일(어제) 소진율
                 prev_rate = valid_rows[1][8].text.strip().replace('%', '')
                 
-                # 3. 추출한 팩트 데이터를 stock_info에 덮어쓰기
-                if today_net_buy.lstrip('-').isdigit():
+                # 음수/양수 판별을 더 안전하게 처리
+                if today_net_buy.replace('-', '').isdigit():
                     stock_info["foreignNetBuy"] = int(today_net_buy)
                 if today_rate:
                     stock_info["foreignRate"] = today_rate
                 if prev_rate:
                     stock_info["prevForeignRate"] = prev_rate
     except Exception as e:
-        pass # 오류 발생 시 봇 멈춤 방지
+        # 🔥 에러가 발생하면 무시하지 말고 터미널에 출력해서 원인 파악
+        print(f"[{ticker}] 네이버 수급 데이터 수집 에러: {e}")
     # =========================================================================
 
     return ticker, stock_info
