@@ -511,87 +511,53 @@ def fetch_stock_data(name, ticker):
             print(f"[{ticker}] 역산 실패: {e}")
 
     # =========================================================================
-    # 🌟 [최종 완성본] 외국인 수급 데이터 통합 수집 (API 1순위 + HTML 2순위 듀얼 방어)
+    # 🌟 [최종 완벽 해결] 2026년 네이버 최신 수급 API 주소 반영 (/trend)
     # =========================================================================
     try:
         stock_info["foreignIncDays"] = 0
         stock_info["foreignNetBuy"] = 0
         stock_info["prevForeignRate"] = "-"
         
-        success = False
-
-        # 1순위: 네이버 모바일 API (리다이렉트 문제 없음, 데이터 가장 정확함)
-        api_url = f"https://m.stock.naver.com/api/stock/{ticker}/investor/trend?page=1&pageSize=15"
-        api_res = session.get(api_url, timeout=5).json()
+        # 🔥 핵심 원인 해결: 폐기된 investor/trend 주소를 최신 trend 주소로 변경
+        api_url = f"https://m.stock.naver.com/api/stock/{ticker}/trend?page=1&pageSize=15"
+        api_res = session.get(api_url, timeout=5)
         
-        items = api_res if isinstance(api_res, list) else api_res.get("items", [])
-        
-        if len(items) >= 2:
-            t_buy = str(items[0].get("foreignerPureBuyQuant", "0")).replace(",", "").replace("+", "")
-            t_rate = str(items[0].get("foreignerHoldRatio", ""))
-            p_rate = str(items[1].get("foreignerHoldRatio", ""))
+        # 응답이 정상(200)일 때만 데이터 파싱
+        if api_res.status_code == 200:
+            res_json = api_res.json()
+            items = res_json if isinstance(res_json, list) else res_json.get("items", [])
             
-            if t_buy.replace("-", "").isdigit():
-                stock_info["foreignNetBuy"] = int(t_buy)
-            if t_rate:
-                stock_info["foreignRate"] = t_rate
-            if p_rate:
-                stock_info["prevForeignRate"] = p_rate
+            if len(items) >= 2:
+                # 1. 오늘(가장 최근) 데이터: 순매수 수량 & 소진율
+                today = items[0]
+                t_buy = str(today.get("foreignerPureBuyQuant", "0")).replace(",", "").replace("+", "")
+                t_rate = str(today.get("foreignerHoldRatio", ""))
                 
-            # 연속 순매수 계산
-            consecutive = 0
-            for item in items:
-                val = str(item.get("foreignerPureBuyQuant", "0")).replace(",", "").replace("+", "")
-                if val.replace("-", "").isdigit() and int(val) > 0:
-                    consecutive += 1
-                else:
-                    break
-            stock_info["foreignIncDays"] = consecutive
-            success = True
-
-        # 2순위: API 통신 실패 시 기존 PC 웹 HTML 테이블(frgn.naver)로 2차 우회 수집
-        if not success:
-            frgn_url = f"https://finance.naver.com/item/frgn.naver?code={ticker}"
-            frgn_res = session.get(frgn_url, timeout=5)
-            frgn_res.encoding = 'euc-kr'
-            
-            from bs4 import BeautifulSoup
-            soup = BeautifulSoup(frgn_res.text, 'html.parser')
-            table = soup.find('table', {'class': 'type2'})
-            
-            if table:
-                valid_rows = []
-                for tr in table.find_all('tr'):
-                    tds = tr.find_all('td')
-                    # 챗GPT 조언 반영: 지나치게 깐깐한 조건 제거하고 날짜 유효성만 확실히 체크
-                    if len(tds) >= 9:
-                        date_text = tds[0].text.strip().replace(".", "").replace(" ", "")
-                        if date_text.isdigit() and len(date_text) >= 6:
-                            valid_rows.append(tds)
-                
-                if len(valid_rows) >= 2:
-                    t_buy = valid_rows[0][6].text.strip().replace(',', '').replace('+', '')
-                    t_rate = valid_rows[0][8].text.strip().replace('%', '')
-                    p_rate = valid_rows[1][8].text.strip().replace('%', '')
+                if t_buy.replace("-", "").isdigit():
+                    stock_info["foreignNetBuy"] = int(t_buy)
+                if t_rate:
+                    stock_info["foreignRate"] = t_rate
                     
-                    if t_buy.replace('-', '').isdigit():
-                        stock_info["foreignNetBuy"] = int(t_buy)
-                    if t_rate:
-                        stock_info["foreignRate"] = t_rate
-                    if p_rate:
-                        stock_info["prevForeignRate"] = p_rate
-                        
-                    consecutive = 0
-                    for row in valid_rows:
-                        val = row[6].text.strip().replace(',', '').replace('+', '')
-                        if val.replace('-', '').isdigit() and int(val) > 0:
-                            consecutive += 1
-                        else:
-                            break
-                    stock_info["foreignIncDays"] = consecutive
+                # 2. 어제(직전 거래일) 데이터: 증감 계산을 위한 전일 소진율
+                prev = items[1]
+                p_rate = str(prev.get("foreignerHoldRatio", ""))
+                if p_rate:
+                    stock_info["prevForeignRate"] = p_rate
+                    
+                # 3. 외국인 연속 순매수 일수 계산
+                consecutive = 0
+                for row in items:
+                    val = str(row.get("foreignerPureBuyQuant", "0")).replace(",", "").replace("+", "")
+                    if val.replace("-", "").isdigit() and int(val) > 0:
+                        consecutive += 1
+                    else:
+                        break
+                stock_info["foreignIncDays"] = consecutive
+        else:
+            print(f"[{ticker}] 네이버 API 통신 거절 (상태코드: {api_res.status_code})")
 
     except Exception as e:
-        print(f"[{ticker}] 수급 데이터 통합 수집 에러: {e}")
+        print(f"[{ticker}] 수급 데이터 API 크롤링 에러: {e}")
     # =========================================================================
 
     return ticker, stock_info
