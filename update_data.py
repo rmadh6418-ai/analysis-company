@@ -542,6 +542,49 @@ def fetch_stock_data(name, ticker):
         pass  # 네이버 API 일시 차단 시 로그 폭탄 방지
     # =========================================================================
     
+    # =========================================================================
+    # 🌟 [새로 추가] 네이버 투자자별 매매동향 (어제 소진율, 당일 순매수) 정밀 수집
+    # =========================================================================
+    try:
+        stock_info["foreignNetBuy"] = 0
+        stock_info["prevForeignRate"] = "-"
+        
+        frgn_url = f"https://finance.naver.com/item/frgn.naver?code={ticker}"
+        frgn_res = session.get(frgn_url, timeout=5)
+        soup_frgn = BeautifulSoup(frgn_res.text, 'html.parser')
+        
+        # 투자자 동향 테이블 찾기
+        table = soup_frgn.find('table', {'class': 'type2'})
+        if table:
+            rows = table.find_all('tr')
+            valid_rows = []
+            for row in rows:
+                tds = row.find_all('td')
+                # 날짜 데이터가 들어있는 정상적인 행(td가 9개)만 추출
+                if len(tds) == 9 and tds[0].text.strip() != '':
+                    valid_rows.append(tds)
+                if len(valid_rows) >= 2: # 오늘(최근)과 어제(직전) 2일치만 찾으면 종료
+                    break
+                    
+            if len(valid_rows) >= 2:
+                # 1. 최근일(오늘) 순매수 수량 및 소진율
+                today_net_buy = valid_rows[0][6].text.strip().replace(',', '').replace('+', '')
+                today_rate = valid_rows[0][8].text.strip().replace('%', '')
+                
+                # 2. 직전일(어제) 소진율
+                prev_rate = valid_rows[1][8].text.strip().replace('%', '')
+                
+                # 3. 추출한 팩트 데이터를 stock_info에 덮어쓰기
+                if today_net_buy.lstrip('-').isdigit():
+                    stock_info["foreignNetBuy"] = int(today_net_buy)
+                if today_rate:
+                    stock_info["foreignRate"] = today_rate
+                if prev_rate:
+                    stock_info["prevForeignRate"] = prev_rate
+    except Exception as e:
+        pass # 오류 발생 시 봇 멈춤 방지
+    # =========================================================================
+
     return ticker, stock_info
 
 # ================= 스크립트 실행 진입점 ================= #
