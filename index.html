@@ -1097,7 +1097,6 @@
             return result;
         }
 
-        // 🌟 외국인 소진율 및 증감 정밀 추출 함수 (추정 로직 완전 제거 버전)
         function getAccurateForeignData(ticker) {
             const qData = (globalQuantData && globalQuantData[ticker]) ? globalQuantData[ticker] : null;
             let fRate = NaN;
@@ -1111,7 +1110,7 @@
                 fChange = liveForeignChanges[ticker];
             }
         
-            // 2. quant_data.json에서 외국인 소진율 및 증감 파싱
+            // 2. quant_data.json에서 외국인 소진율 및 직전일 대비 증감 계산
             if (qData) {
                 if (isNaN(fRate) && qData.foreignRate !== undefined && qData.foreignRate !== "-") {
                     const cleanedRate = String(qData.foreignRate).replace(/,/g, '').replace(/%/g, '').trim();
@@ -1126,13 +1125,16 @@
                     if (!isNaN(parsedChg)) fChange = parsedChg;
                 }
         
-                if (isNaN(fChange) && !isNaN(fRate) && qData.prevForeignRate !== undefined) {
-                    const prevRate = parseFloat(String(qData.prevForeignRate).replace(/%/g, '').trim());
-                    if (!isNaN(prevRate)) fChange = parseFloat((fRate - prevRate).toFixed(2));
+                // 가장 최근 확정 소진율(foreignRate) - 직전 거래일 소진율(prevForeignRate)
+                if (isNaN(fChange) && !isNaN(fRate) && qData.prevForeignRate !== undefined && qData.prevForeignRate !== "-") {
+                    const prevRate = parseFloat(String(qData.prevForeignRate).replace(/%/g, '').replace(/,/g, '').trim());
+                    if (!isNaN(prevRate)) {
+                        fChange = parseFloat((fRate - prevRate).toFixed(2));
+                    }
                 }
             }
         
-            // 3. 실제 데이터가 없을 때 임의 계산하지 않고 0으로 안전 처리
+            // 3. 실제 값이 없을 때만 0 처리 (임의 생성 금지)
             if (isNaN(fRate)) fRate = 0;
             if (isNaN(fChange)) fChange = 0;
         
@@ -1955,7 +1957,7 @@
                 const amtSign = netValueEok > 0 ? '+' : '';
                 
                 // 🌟 2. flex-1을 사용하여 두 박스를 동일한 크기로 줄바꿈 없이 나란히 정렬
-                const fChangeHtml = `<div class="flex-1 text-center text-[10px] font-extrabold px-1 py-0.5 rounded border ${fColor} whitespace-nowrap">${fArrow}${fChange.toFixed(2)}%p</div>`;
+                const fChangeHtml = `<div class="flex-1 text-center text-[10px] font-extrabold px-1 py-0.5 rounded border ${fColor} whitespace-nowrap" title="직전 확정 보유율 대비 증감">${fArrow}${fChange.toFixed(2)}%p</div>`;
                 const fAmountHtml = `<div class="flex-1 text-center text-[10px] font-extrabold px-1 py-0.5 rounded border ${amtColor} whitespace-nowrap" title="외국인 추정 순매수액">${amtSign}${netValueEok.toLocaleString()}억</div>`;
                 
                 let foreignHtml = `${fRateStr}<div class="flex justify-center items-center gap-1 mt-1 w-full max-w-[130px] mx-auto">${fChangeHtml}${fAmountHtml}</div>${fireBadge}`;
