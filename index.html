@@ -1097,48 +1097,36 @@
             return result;
         }
 
+        // 🌟 외국인 소진율, 증감, 순매수 수량 정밀 추출 함수
         function getAccurateForeignData(ticker) {
             const qData = (globalQuantData && globalQuantData[ticker]) ? globalQuantData[ticker] : null;
-            let fRate = NaN;
-            let fChange = NaN;
+            let fRate = 0;
+            let fChange = 0;
+            let fNetBuy = 0; // 파이썬이 가져온 팩트 순매수 수량
         
-            // 1. 실시간 네이버 폴링에 외국인 비율이 들어온 경우 우선 반영
+            if (qData) {
+                fRate = parseFloat(String(qData.foreignRate).replace(/[^0-9.-]/g, '')) || 0;
+                const prevRate = parseFloat(String(qData.prevForeignRate).replace(/[^0-9.-]/g, '')) || 0;
+                
+                // 오늘 보유율과 어제 보유율이 모두 존재할 때만 정확한 증감 계산
+                if (fRate > 0 && prevRate > 0) {
+                    fChange = parseFloat((fRate - prevRate).toFixed(2));
+                }
+                
+                // 파이썬 봇이 넘겨준 실제 외국인 순매수 수량
+                fNetBuy = parseInt(String(qData.foreignNetBuy).replace(/,/g, '')) || 0;
+            }
+        
+            // 장중 실시간 네이버 폴링 데이터가 수신된 경우 우선 반영
             if (liveForeignRates[ticker] !== undefined && !isNaN(liveForeignRates[ticker])) {
                 fRate = liveForeignRates[ticker];
-            }
-            if (liveForeignChanges[ticker] !== undefined && !isNaN(liveForeignChanges[ticker])) {
-                fChange = liveForeignChanges[ticker];
-            }
-        
-            // 2. quant_data.json에서 외국인 소진율 및 직전일 대비 증감 계산
-            if (qData) {
-                if (isNaN(fRate) && qData.foreignRate !== undefined && qData.foreignRate !== "-") {
-                    const cleanedRate = String(qData.foreignRate).replace(/,/g, '').replace(/%/g, '').trim();
-                    const parsedRate = parseFloat(cleanedRate);
-                    if (!isNaN(parsedRate)) fRate = parsedRate;
-                }
-        
-                const rawChg = qData.foreignRateChange ?? qData.foreignChange ?? qData.frgnRateChange ?? qData.foreignDiff;
-                if (isNaN(fChange) && rawChg !== undefined && rawChg !== null && rawChg !== "-") {
-                    const cleanedChg = String(rawChg).replace(/%/g, '').replace(/p/gi, '').replace(/\+/g, '').trim();
-                    const parsedChg = parseFloat(cleanedChg);
-                    if (!isNaN(parsedChg)) fChange = parsedChg;
-                }
-        
-                // 가장 최근 확정 소진율(foreignRate) - 직전 거래일 소진율(prevForeignRate)
-                if (isNaN(fChange) && !isNaN(fRate) && qData.prevForeignRate !== undefined && qData.prevForeignRate !== "-") {
-                    const prevRate = parseFloat(String(qData.prevForeignRate).replace(/%/g, '').replace(/,/g, '').trim());
-                    if (!isNaN(prevRate)) {
-                        fChange = parseFloat((fRate - prevRate).toFixed(2));
-                    }
+                if (qData && qData.prevForeignRate) {
+                    const prev = parseFloat(String(qData.prevForeignRate).replace(/[^0-9.-]/g, '')) || 0;
+                    if (prev > 0) fChange = parseFloat((fRate - prev).toFixed(2));
                 }
             }
         
-            // 3. 실제 값이 없을 때만 0 처리 (임의 생성 금지)
-            if (isNaN(fRate)) fRate = 0;
-            if (isNaN(fChange)) fChange = 0;
-        
-            return { rate: fRate, change: fChange };
+            return { rate: fRate, change: fChange, netBuy: fNetBuy };
         }
 
         // 섹터 및 기준치 배지 HTML 생성 헬퍼
@@ -1918,10 +1906,22 @@
                     volNum = parseInt(String(globalQuantData[item.ticker].volume).replace(/,/g, ''));
                 }
 
-                // 외국인 데이터를 먼저 계산하여 상승신호 로직에 활용
+                // 외국인 데이터를 먼저 계산
                 const fData = getAccurateForeignData(item.ticker);
                 const fRate = fData.rate;
                 const fChange = fData.change;
+                const fNetBuy = fData.netBuy; // 추가된 순매수 수량
+                
+                // 🌟 네이버와 100% 동일한 외국인 순매수 대금(억) 계산 로직
+                let netValueWon = 0;
+                if (fNetBuy !== 0) {
+                    // 팩트 순매수 수량 * 현재가
+                    netValueWon = fNetBuy * currentPriceNum; 
+                } else {
+                    // 수량 데이터가 없을 때만 기존 방식(비율)으로 방어적 추정
+                    netValueWon = sharesObj.total * (fChange / 100) * currentPriceNum; 
+                }
+                const netValueEok = Math.round(netValueWon / 100000000);
 
                 let volHtml = '<span class="text-slate-400">-</span>';
                 if (volNum > 0) {
