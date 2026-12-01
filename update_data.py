@@ -511,78 +511,65 @@ def fetch_stock_data(name, ticker):
             print(f"[{ticker}] 역산 실패: {e}")
 
     # =========================================================================
-    # 🌟 [수정된 부분] 외국인 연속 순매수 일수 (foreignIncDays) 수집
+    # 🌟 외국인 수급 데이터 통합 크롤링 (네이버 PC웹 기준 완벽 파싱)
     # =========================================================================
     try:
         stock_info["foreignIncDays"] = 0
-        inv_url = f"https://m.stock.naver.com/api/stock/{ticker}/investor/trend?page=1&pageSize=15"
-        inv_res = session.get(inv_url, timeout=5).json()
-        
-        consecutive_days = 0
-        items = []
-        if isinstance(inv_res, list):
-            items = inv_res
-        elif isinstance(inv_res, dict):
-            items = inv_res.get("items", []) or inv_res.get("result", [])
-            
-        for row in items:
-            f_vol_raw = str(row.get("foreignerPureBuyQuant", "0")).replace(",", "").replace("+", "")
-            try:
-                f_vol = int(f_vol_raw)
-            except ValueError:
-                f_vol = 0
-                
-            if f_vol > 0:
-                consecutive_days += 1
-            else:
-                break
-                
-        stock_info["foreignIncDays"] = consecutive_days
-    except Exception:
-        pass  # 네이버 API 일시 차단 시 로그 폭탄 방지
-    # =========================================================================
-    
-    # =========================================================================
-    # 🌟 [새로 추가] 네이버 투자자별 매매동향 (어제 소진율, 당일 순매수) 정밀 수집
-    # =========================================================================
-    try:
         stock_info["foreignNetBuy"] = 0
         stock_info["prevForeignRate"] = "-"
-        
+
+        # 네이버 금융 '투자자 동향' 페이지 직접 접속
         frgn_url = f"https://finance.naver.com/item/frgn.naver?code={ticker}"
         frgn_res = session.get(frgn_url, timeout=5)
-        frgn_res.encoding = 'euc-kr' # 🔥 핵심 1: 네이버 증권은 euc-kr 인코딩 필수
+        frgn_res.encoding = 'euc-kr' # 한글 깨짐 방지
         
         soup_frgn = BeautifulSoup(frgn_res.text, 'html.parser')
+        
+        # '외국인 기관 순매매 거래량' 표 찾기
         table = soup_frgn.find('table', {'class': 'type2'})
         
         if table:
-            rows = table.find_all('tr')
             valid_rows = []
-            for row in rows:
-                tds = row.find_all('td')
-                # 🔥 핵심 2: 날짜 형식(예: 2026.11.30)이 들어있는 확실한 행만 추출
-                if len(tds) == 9 and len(tds[0].text.strip()) >= 8:
-                    valid_rows.append(tds)
-                if len(valid_rows) >= 2:
-                    break
-                    
+            for tr in table.find_all('tr'):
+                tds = tr.find_all('td')
+                # 9칸으로 이루어져 있고, 첫 칸이 '26. 11. 30.' 같은 날짜 형태인지 꼼꼼히 검증
+                if len(tds) == 9:
+                    date_text = tds[0].text.strip().replace('.', '').replace(' ', '')
+                    if date_text.isdigit():
+                        valid_rows.append(tds)
+            
             if len(valid_rows) >= 2:
-                # 텍스트 추출 시 불필요한 기호 확실히 제거
-                today_net_buy = valid_rows[0][6].text.strip().replace(',', '').replace('+', '')
-                today_rate = valid_rows[0][8].text.strip().replace('%', '')
-                prev_rate = valid_rows[1][8].text.strip().replace('%', '')
+                # 1. 오늘(가장 최근) 데이터 [6번째 칸: 순매수, 8번째 칸: 소진율]
+                today_td = valid_rows[0]
+                t_net_buy = today_td[6].text.strip().replace(',', '').replace('+', '')
+                t_rate = today_td[8].text.strip().replace('%', '')
                 
-                # 음수/양수 판별을 더 안전하게 처리
-                if today_net_buy.replace('-', '').isdigit():
-                    stock_info["foreignNetBuy"] = int(today_net_buy)
-                if today_rate:
-                    stock_info["foreignRate"] = today_rate
-                if prev_rate:
-                    stock_info["prevForeignRate"] = prev_rate
+                if t_net_buy.replace('-', '').isdigit():
+                    stock_info["foreignNetBuy"] = int(t_net_buy)
+                if t_rate:
+                    stock_info["foreignRate"] = t_rate
+                    
+                # 2. 어제(직전) 데이터
+                prev_td = valid_rows[1]
+                p_rate = prev_td[8].text.strip().replace('%', '')
+                if p_rate:
+                    stock_info["prevForeignRate"] = p_rate
+                    
+                # 3. 외국인 연속 순매수 일수 팩트 기반 계산
+                consecutive_days = 0
+                for row in valid_rows:
+                    val_str = row[6].text.strip().replace(',', '').replace('+', '')
+                    if val_str.replace('-', '').isdigit():
+                        if int(val_str) > 0:
+                            consecutive_days += 1
+                        else:
+                            break
+                    else:
+                        break
+                stock_info["foreignIncDays"] = consecutive_days
+
     except Exception as e:
-        # 🔥 에러가 발생하면 무시하지 말고 터미널에 출력해서 원인 파악
-        print(f"[{ticker}] 네이버 수급 데이터 수집 에러: {e}")
+        print(f"[{ticker}] 수급 데이터 크롤링 에러: {e}")
     # =========================================================================
 
     return ticker, stock_info
