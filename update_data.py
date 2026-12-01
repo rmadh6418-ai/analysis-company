@@ -511,65 +511,87 @@ def fetch_stock_data(name, ticker):
             print(f"[{ticker}] 역산 실패: {e}")
 
     # =========================================================================
-    # 🌟 외국인 수급 데이터 통합 크롤링 (네이버 PC웹 기준 완벽 파싱)
+    # 🌟 [최종 완성본] 외국인 수급 데이터 통합 수집 (API 1순위 + HTML 2순위 듀얼 방어)
     # =========================================================================
     try:
         stock_info["foreignIncDays"] = 0
         stock_info["foreignNetBuy"] = 0
         stock_info["prevForeignRate"] = "-"
+        
+        success = False
 
-        # 네이버 금융 '투자자 동향' 페이지 직접 접속
-        frgn_url = f"https://finance.naver.com/item/frgn.naver?code={ticker}"
-        frgn_res = session.get(frgn_url, timeout=5)
-        frgn_res.encoding = 'euc-kr' # 한글 깨짐 방지
+        # 1순위: 네이버 모바일 API (리다이렉트 문제 없음, 데이터 가장 정확함)
+        api_url = f"https://m.stock.naver.com/api/stock/{ticker}/investor/trend?page=1&pageSize=15"
+        api_res = session.get(api_url, timeout=5).json()
         
-        soup_frgn = BeautifulSoup(frgn_res.text, 'html.parser')
+        items = api_res if isinstance(api_res, list) else api_res.get("items", [])
         
-        # '외국인 기관 순매매 거래량' 표 찾기
-        table = soup_frgn.find('table', {'class': 'type2'})
-        
-        if table:
-            valid_rows = []
-            for tr in table.find_all('tr'):
-                tds = tr.find_all('td')
-                # 9칸으로 이루어져 있고, 첫 칸이 '26. 11. 30.' 같은 날짜 형태인지 꼼꼼히 검증
-                if len(tds) == 9:
-                    date_text = tds[0].text.strip().replace('.', '').replace(' ', '')
-                    if date_text.isdigit():
-                        valid_rows.append(tds)
+        if len(items) >= 2:
+            t_buy = str(items[0].get("foreignerPureBuyQuant", "0")).replace(",", "").replace("+", "")
+            t_rate = str(items[0].get("foreignerHoldRatio", ""))
+            p_rate = str(items[1].get("foreignerHoldRatio", ""))
             
-            if len(valid_rows) >= 2:
-                # 1. 오늘(가장 최근) 데이터 [6번째 칸: 순매수, 8번째 칸: 소진율]
-                today_td = valid_rows[0]
-                t_net_buy = today_td[6].text.strip().replace(',', '').replace('+', '')
-                t_rate = today_td[8].text.strip().replace('%', '')
+            if t_buy.replace("-", "").isdigit():
+                stock_info["foreignNetBuy"] = int(t_buy)
+            if t_rate:
+                stock_info["foreignRate"] = t_rate
+            if p_rate:
+                stock_info["prevForeignRate"] = p_rate
                 
-                if t_net_buy.replace('-', '').isdigit():
-                    stock_info["foreignNetBuy"] = int(t_net_buy)
-                if t_rate:
-                    stock_info["foreignRate"] = t_rate
+            # 연속 순매수 계산
+            consecutive = 0
+            for item in items:
+                val = str(item.get("foreignerPureBuyQuant", "0")).replace(",", "").replace("+", "")
+                if val.replace("-", "").isdigit() and int(val) > 0:
+                    consecutive += 1
+                else:
+                    break
+            stock_info["foreignIncDays"] = consecutive
+            success = True
+
+        # 2순위: API 통신 실패 시 기존 PC 웹 HTML 테이블(frgn.naver)로 2차 우회 수집
+        if not success:
+            frgn_url = f"https://finance.naver.com/item/frgn.naver?code={ticker}"
+            frgn_res = session.get(frgn_url, timeout=5)
+            frgn_res.encoding = 'euc-kr'
+            
+            from bs4 import BeautifulSoup
+            soup = BeautifulSoup(frgn_res.text, 'html.parser')
+            table = soup.find('table', {'class': 'type2'})
+            
+            if table:
+                valid_rows = []
+                for tr in table.find_all('tr'):
+                    tds = tr.find_all('td')
+                    # 챗GPT 조언 반영: 지나치게 깐깐한 조건 제거하고 날짜 유효성만 확실히 체크
+                    if len(tds) >= 9:
+                        date_text = tds[0].text.strip().replace(".", "").replace(" ", "")
+                        if date_text.isdigit() and len(date_text) >= 6:
+                            valid_rows.append(tds)
+                
+                if len(valid_rows) >= 2:
+                    t_buy = valid_rows[0][6].text.strip().replace(',', '').replace('+', '')
+                    t_rate = valid_rows[0][8].text.strip().replace('%', '')
+                    p_rate = valid_rows[1][8].text.strip().replace('%', '')
                     
-                # 2. 어제(직전) 데이터
-                prev_td = valid_rows[1]
-                p_rate = prev_td[8].text.strip().replace('%', '')
-                if p_rate:
-                    stock_info["prevForeignRate"] = p_rate
-                    
-                # 3. 외국인 연속 순매수 일수 팩트 기반 계산
-                consecutive_days = 0
-                for row in valid_rows:
-                    val_str = row[6].text.strip().replace(',', '').replace('+', '')
-                    if val_str.replace('-', '').isdigit():
-                        if int(val_str) > 0:
-                            consecutive_days += 1
+                    if t_buy.replace('-', '').isdigit():
+                        stock_info["foreignNetBuy"] = int(t_buy)
+                    if t_rate:
+                        stock_info["foreignRate"] = t_rate
+                    if p_rate:
+                        stock_info["prevForeignRate"] = p_rate
+                        
+                    consecutive = 0
+                    for row in valid_rows:
+                        val = row[6].text.strip().replace(',', '').replace('+', '')
+                        if val.replace('-', '').isdigit() and int(val) > 0:
+                            consecutive += 1
                         else:
                             break
-                    else:
-                        break
-                stock_info["foreignIncDays"] = consecutive_days
+                    stock_info["foreignIncDays"] = consecutive
 
     except Exception as e:
-        print(f"[{ticker}] 수급 데이터 크롤링 에러: {e}")
+        print(f"[{ticker}] 수급 데이터 통합 수집 에러: {e}")
     # =========================================================================
 
     return ticker, stock_info
