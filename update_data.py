@@ -9,6 +9,10 @@ from datetime import datetime
 import pandas as pd
 from bs4 import BeautifulSoup
 import math  # 🌟 볼린저밴드 연산용 추가
+import os
+import matplotlib
+matplotlib.use('Agg')  # 서버(GitHub Actions) 환경에서 화면 없이 이미지 저장을 위한 필수 설정
+import matplotlib.pyplot as plt
 
 # ================= KOSPI 200 전체 종목 분류 ================= #
 KOSPI200_SECTORS = {
@@ -168,6 +172,106 @@ def fetch_free_float_from_wisereport(session, ticker):
         return None, None, f"REQUEST_ERROR: {last_error.__class__.__name__}", None
     return None, None, "LABEL_NOT_FOUND", None
 
+# ================= AI 10대 패턴 자동 작도 차트 생성기 ================= #
+def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, pattern_str):
+    os.makedirs("charts", exist_ok=True)
+    save_path = f"charts/{ticker}.png"
+    
+    # 최근 60거래일 데이터만 추출하여 작도
+    n = min(60, len(closes))
+    c_arr, o_arr, h_arr, l_arr = closes[-n:], opens[-n:], highs[-n:], lows[-n:]
+    offset = len(closes) - n  # 전체 인덱스에서 최근 60일 인덱스로 보정하기 위한 오프셋
+
+    fig, ax = plt.subplots(figsize=(10, 5), dpi=120)
+    fig.patch.set_facecolor('#ffffff')
+    ax.set_facecolor('#f8fafc')
+
+    # 1. 한국형 캔들 차트 그리기 (상승: 빨강, 하락: 파랑)
+    for i in range(n):
+        color = '#ef4444' if c_arr[i] >= o_arr[i] else '#3b82f6'
+        # 꼬리 (고가~저가)
+        ax.plot([i, i], [l_arr[i], h_arr[i]], color=color, linewidth=1.2, zorder=2)
+        # 몸통 (시가~종가)
+        bottom = min(o_arr[i], c_arr[i])
+        height = max(abs(c_arr[i] - o_arr[i]), (max(h_arr) - min(l_arr)) * 0.004)
+        ax.bar(i, height, bottom=bottom, width=0.6, color=color, edgecolor=color, zorder=3)
+
+    # 2. 이평선 (20일선, 60일선) 보조 출력
+    if len(closes) >= 20:
+        ma20_list = [sum(closes[len(closes)-n+i-19 : len(closes)-n+i+1])/20 for i in range(n)]
+        ax.plot(range(n), ma20_list, color='#f59e0b', linewidth=1.3, alpha=0.8, label='MA20')
+    if len(closes) >= 60:
+        ma60_list = [sum(closes[len(closes)-n+i-59 : len(closes)-n+i+1])/60 for i in range(n)]
+        ax.plot(range(n), ma60_list, color='#10b981', linewidth=1.3, alpha=0.8, label='MA60')
+
+    # 최근 60일 구간 내의 피봇(고점/저점) 좌표 필터링
+    local_peaks = [(idx - offset, val) for idx, val in peaks if idx >= offset]
+    local_troughs = [(idx - offset, val) for idx, val in troughs if idx >= offset]
+
+    # 3. 감지된 패턴별 추세선 및 도형 작도
+    # ① 역헤드앤숄더 & ⑥ 삼중 바닥
+    if ("역헤드앤숄더" in pattern_str or "삼중 바닥" in pattern_str) and len(local_troughs) >= 3:
+        t_pts = local_troughs[-3:]
+        xs = [p[0] for p in t_pts]
+        ys = [p[1] for p in t_pts]
+        ax.plot(xs, ys, color='#dc2626', linestyle='--', linewidth=2.2, marker='o', markersize=7, zorder=5)
+        # 넥라인(저항선) 표시
+        if len(local_peaks) >= 2:
+            p_pts = local_peaks[-2:]
+            ax.plot([p_pts[0][0], n-1], [p_pts[0][1], p_pts[1][1]], color='#7c3aed', linewidth=2.0, zorder=5)
+
+    # ③ 상승 삼각수렴 & ⑤ 하락 쐐기형 & ⑨ 상승 박스권
+    if any(k in pattern_str for k in ["상승 삼각수렴", "하락 쐐기형", "상승 박스권"]) and len(local_peaks) >= 2 and len(local_troughs) >= 2:
+        p1, p2 = local_peaks[-2], local_peaks[-1]
+        tr1, tr2 = local_troughs[-2], local_troughs[-1]
+        # 상단 저항선 연장
+        slope_p = (p2[1] - p1[1]) / max(1, (p2[0] - p1[0]))
+        end_p_y = p2[1] + slope_p * ((n - 1) - p2[0])
+        ax.plot([p1[0], n-1], [p1[1], end_p_y], color='#dc2626', linewidth=2.2, linestyle='-', zorder=5)
+        # 하단 지지선 연장
+        slope_tr = (tr2[1] - tr1[1]) / max(1, (tr2[0] - tr1[0]))
+        end_tr_y = tr2[1] + slope_tr * ((n - 1) - tr2[0])
+        ax.plot([tr1[0], n-1], [tr1[1], end_tr_y], color='#2563eb', linewidth=2.2, linestyle='-', zorder=5)
+
+    # ② 컵앤핸들 & ⑦ 원형 바닥
+    if ("컵앤핸들" in pattern_str or "원형 바닥" in pattern_str):
+        min_val = min(c_arr)
+        min_idx = c_arr.index(min_val)
+        # U자형 곡선 근사 그리기
+        u_x = [0, min_idx, n-6 if "컵앤핸들" in pattern_str else n-1]
+        u_y = [c_arr[0], min_val, c_arr[-6] if "컵앤핸들" in pattern_str else c_arr[-1]]
+        ax.plot(u_x, u_y, color='#9333ea', linewidth=2.5, linestyle=':', marker='v', zorder=5)
+        if "컵앤핸들" in pattern_str:
+            # 핸들(손잡이) 구간 강조 박스
+            ax.axvspan(n-6, n-1, color='#fef08a', alpha=0.5, zorder=1)
+
+    # ④ 불 플래그 & ⑧ 불 페넌트
+    if ("불 플래그" in pattern_str or "불 페넌트" in pattern_str):
+        ax.plot([n-20, n-6], [c_arr[-20], max(c_arr[-20:-5])], color='#dc2626', linewidth=3.0, zorder=5)
+        ax.axvspan(n-6, n-1, color='#bae6fd', alpha=0.4, zorder=1)
+
+    # ⑩ V자형 반등
+    if "V자형 반등" in pattern_str:
+        rec_15 = c_arr[-15:]
+        m_v = min(rec_15)
+        m_i = (n - 15) + rec_15.index(m_v)
+        ax.plot([n-15, m_i, n-1], [c_arr[-15], m_v, c_arr[-1]], color='#e11d48', linewidth=2.8, marker='o', zorder=5)
+
+    ax.grid(True, linestyle=':', alpha=0.5, color='#cbd5e1')
+    ax.set_xlim(-1, n + 1)
+    ax.yaxis.tick_right()
+    ax.tick_params(axis='both', labelsize=9, colors='#475569')
+    ax.spines['top'].set_visible(False)
+    ax.spines['left'].set_visible(False)
+    
+    # 우측 상단 감지 패턴 워터마크 (영문/숫자 코드 표기로 폰트 깨짐 방지)
+    ax.text(0.02, 0.94, f"[{ticker}] AI PATTERN DETECTED", transform=ax.transAxes,
+            fontsize=11, fontweight='bold', color='#be123c',
+            bbox=dict(boxstyle='round,pad=0.3', facecolor='#ffe4e6', edgecolor='#fda4af'))
+
+    plt.tight_layout()
+    plt.savefig(save_path)
+    plt.close(fig)
 
 # ================= 개별 종목 정보 수집 메인 함수 ================= #
 def fetch_stock_data(name, ticker):
@@ -387,6 +491,13 @@ def fetch_stock_data(name, ticker):
 
                 if pattern_str.strip():
                     stock_info["chartPattern"] = pattern_str.strip()
+                    
+                    # 🌟 10대 패턴이 포함된 경우에만 작도 차트 이미지 생성
+                    target_10 = ["역헤드앤숄더", "컵앤핸들", "상승 삼각수렴", "불 플래그", "하락 쐐기형",
+                                 "삼중 바닥", "원형 바닥", "불 페넌트", "상승 박스권", "V자형 반등"]
+                    if any(p in pattern_str for p in target_10):
+                        stock_info["hasPatternChart"] = True
+                        generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, pattern_str)
     except Exception as e: 
         print(f"[{ticker}] 기술적 지표 연산 중 오류 발생: {e}")
 
