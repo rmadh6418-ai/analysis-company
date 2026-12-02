@@ -1856,13 +1856,51 @@
                 filteredWatchlist = filteredWatchlist.filter(item => item._foreignIncDays >= 5);
             }
 
-            // 👇 여기서부터 7줄을 새로 추가하세요 👇
+            // 👇 1. 시그널 뱃지 데이터 저장 로직 (이걸로 덮어씌우세요) 👇
             if (sortMode === 'filter_upward_foreign') {
                 filteredWatchlist = filteredWatchlist.filter(item => {
+                    item._upwardSignals = []; // 🎯 감지된 상승 신호를 담을 장바구니
+                    
                     const qData = globalQuantData ? globalQuantData[item.ticker] : null;
                     const cp = qData && qData.chartPattern ? qData.chartPattern : '';
-                    const hasPattern = cp.includes('상승') || cp.includes('돌파') || cp.includes('적삼병') || cp.includes('장악형');
-                    return item._foreignChange > 0 && (item._changeRate > 0 || hasPattern);
+                    const tech = qData && qData.tech ? qData.tech : null;
+                    
+                    // 하락 암시 캔들이 있으면 무조건 탈락
+                    if (cp.includes('하락') || cp.includes('이탈') || cp.includes('흑삼병')) return false;
+
+                    // 캔들 기준 상승 패턴 뱃지 달기
+                    if (cp.includes('상승')) item._upwardSignals.push('상승캔들');
+                    if (cp.includes('돌파')) item._upwardSignals.push('돌파캔들');
+                    if (cp.includes('적삼병')) item._upwardSignals.push('적삼병');
+                    
+                    // 차트 및 보조지표 종합 상승 신호 뱃지 달기
+                    if (tech && tech.ma5 !== '-' && tech.ma20 !== '-') {
+                        let currentPriceNum = 0;
+                        if (livePortfolioPrices[item.ticker]) {
+                            currentPriceNum = parseInt(String(livePortfolioPrices[item.ticker]).replace(/,/g, ''), 10) || 0;
+                        } else if (qData) {
+                            currentPriceNum = parseInt(String(qData.price).replace(/,/g, ''), 10) || 0;
+                        }
+                        
+                        const m5 = parseInt(String(tech.ma5).replace(/,/g, '')) || 0;
+                        const m20 = parseInt(String(tech.ma20).replace(/,/g, '')) || 0;
+                        const m60 = parseInt(String(tech.ma60).replace(/,/g, '')) || 0;
+                        const rsi = parseFloat(tech.rsi) || 50;
+                        
+                        if (currentPriceNum > m20 && m5 <= m20) item._upwardSignals.push('20일선 돌파');
+                        if (currentPriceNum > m60 && m20 <= m60) item._upwardSignals.push('60일선 돌파');
+                        if (m5 > m20 && m5 < m20 * 1.05) item._upwardSignals.push('골든크로스');
+                        if (m5 > m20 && m20 > m60) item._upwardSignals.push('정배열');
+                        if (rsi >= 30 && rsi <= 45) item._upwardSignals.push('RSI 반등');
+                        
+                        if (tech.bbLower && tech.bbLower !== '-') {
+                            const bbL = parseInt(tech.bbLower);
+                            if (currentPriceNum >= bbL && currentPriceNum <= bbL * 1.05) item._upwardSignals.push('BB 하단지지');
+                        }
+                    }
+                    
+                    // 외인 순매수이면서 동시에 뱃지(상승신호)가 1개라도 달린 종목만 통과!
+                    return item._foreignChange > 0 && item._upwardSignals.length > 0;
                 });
             }
 
@@ -2017,7 +2055,12 @@
                     ${sectorTdHtml}
                     <td class="p-2 text-left align-middle whitespace-nowrap">
                         <button onclick="selectCompany('${item.corpName}', '${item.ticker}')" class="font-bold text-slate-800 hover:text-amber-600 text-left underline underline-offset-2 block">${item.corpName}</button>
-                        <span class="text-[11px] font-mono text-slate-400 bg-slate-50 px-1 rounded border border-slate-100 inline-block mt-0.5">${item.ticker}</span>
+                        <div class="flex items-center gap-1 mt-0.5">
+                            <span class="text-[10px] font-mono text-slate-400 bg-slate-50 px-1 rounded border border-slate-100 inline-block">${item.ticker}</span>
+                            ${(item._upwardSignals && item._upwardSignals.length > 0) 
+                                ? item._upwardSignals.map(sig => `<span class="text-[9px] font-extrabold text-rose-600 bg-rose-50 border border-rose-200 px-1 rounded shadow-sm">${sig}</span>`).join('') 
+                                : ''}
+                        </div>
                     </td>
                     <td class="p-2 text-right align-middle whitespace-nowrap">
                         <div class="font-bold text-slate-800">${currentPriceStr}</div>
