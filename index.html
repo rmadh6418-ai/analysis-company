@@ -2531,74 +2531,89 @@
             document.getElementById('uiMacdValue').textContent = tech.macd !== '-' ? tech.macd : "데이터 부족";
             document.getElementById('uiMa20Value').textContent = tech.ma20 !== '-' ? tech.ma20 + "원" : "데이터 부족";
             document.getElementById('uiMa60Value').textContent = tech.ma60 !== '-' ? tech.ma60 + "원" : "데이터 부족";
-            // 🌟 실시간 알고리즘 차트 패턴 분석 및 파이썬 캔들 패턴 연동
-            const patternContainer = document.getElementById('chartPatternBadges');
-            let patterns = [];
-            
-            // 1. 파이썬 봇(백엔드) 캔들 패턴 연동 및 "가짜 도지형" 방지 스마트 필터링
-            if (data.chartPattern && data.chartPattern !== "특이 캔들 없음") {
-                const cPatterns = data.chartPattern.split(' ');
+            // 🌟 실시간 알고리즘 차트 패턴 분석 및 파이썬 캔들 패턴 연동 (관심종목 로직과 100% 동기화)
+                const patternContainer = document.getElementById('chartPatternBadges');
+                let patterns = [];
+
+                const cp = data.chartPattern || '';
+                const isBearishCandle = (cp.includes('하락') && !cp.includes('하락 쐐기형')) || cp.includes('이탈') || cp.includes('흑삼병');
                 
-                // 현재 주가의 실시간 등락률을 숫자로 변환 (예: "+2.5%" -> 2.5)
-                let rtChangeNum = 0;
-                if (livePortfolioChanges[ticker]) {
-                    rtChangeNum = Math.abs(parseFloat(livePortfolioChanges[ticker].text.replace(/[^0-9.]/g, ''))) || 0;
-                } else {
-                    rtChangeNum = Math.abs(parseFloat(String(data.changeRate).replace(/[^0-9.]/g, ''))) || 0;
+                // 1. 10대 상승 패턴 및 긍정적 캔들 뱃지 (관심종목 뱃지와 동일)
+                if (cp.includes('역헤드앤숄더')) patterns.push({ text: '🚀역헤드앤숄더', color: 'bg-rose-100 text-rose-700 border-rose-200' });
+                if (cp.includes('컵앤핸들')) patterns.push({ text: '☕컵앤핸들', color: 'bg-rose-100 text-rose-700 border-rose-200' });
+                if (cp.includes('상승 삼각수렴') || cp.includes('삼각수렴')) patterns.push({ text: '📐삼각수렴', color: 'bg-rose-100 text-rose-700 border-rose-200' });
+                if (cp.includes('불 플래그')) patterns.push({ text: '🚩불플래그', color: 'bg-rose-100 text-rose-700 border-rose-200' });
+                if (cp.includes('하락 쐐기형')) patterns.push({ text: '🔽하락쐐기형', color: 'bg-rose-100 text-rose-700 border-rose-200' });
+                if (cp.includes('삼중 바닥')) patterns.push({ text: '🌊삼중바닥', color: 'bg-rose-100 text-rose-700 border-rose-200' });
+                if (cp.includes('원형 바닥')) patterns.push({ text: '🥣원형바닥', color: 'bg-rose-100 text-rose-700 border-rose-200' });
+                if (cp.includes('불 페넌트')) patterns.push({ text: '🚩불페넌트', color: 'bg-rose-100 text-rose-700 border-rose-200' });
+                if (cp.includes('상승 박스권')) patterns.push({ text: '📦박스권돌파', color: 'bg-rose-100 text-rose-700 border-rose-200' });
+                if (cp.includes('V자형')) patterns.push({ text: '✌️V자반등', color: 'bg-rose-100 text-rose-700 border-rose-200' });
+                if (cp.includes('적삼병')) patterns.push({ text: '📈적삼병', color: 'bg-rose-100 text-rose-700 border-rose-200' });
+                
+                if (cp.includes('상승') && !cp.includes('상승 삼각수렴') && !cp.includes('상승 박스권')) patterns.push({ text: '🕯️상승캔들', color: 'bg-rose-100 text-rose-700 border-rose-200' });
+                if (cp.includes('돌파') && !cp.includes('상승 박스권')) patterns.push({ text: '🕯️돌파캔들', color: 'bg-rose-100 text-rose-700 border-rose-200' });
+
+                // 하락/위험 캔들 패턴 추가 (상세 대시보드이므로 리스크 관리 차원에서 표시)
+                if (isBearishCandle) {
+                    if (cp.includes('하락장악형')) patterns.push({ text: '⚠️하락장악형', color: 'bg-blue-100 text-blue-700 border-blue-200' });
+                    if (cp.includes('흑삼병')) patterns.push({ text: '⚠️흑삼병', color: 'bg-blue-100 text-blue-700 border-blue-200' });
+                    if (cp.includes('유성형')) patterns.push({ text: '⚠️유성형(단기고점)', color: 'bg-blue-100 text-blue-700 border-blue-200' });
                 }
-    
-                cPatterns.forEach(cp => {
-                    const patternName = cp.trim();
-                    if (patternName) {
-                        // '도지', '십자', '스피닝탑' 단어가 포함되어 있는데 주가가 1% 이상 크게 움직였다면 무시!
-                        if ((patternName.includes('도지') || patternName.includes('십자') || patternName.includes('스피닝탑')) && rtChangeNum >= 1.0) {
-                            return; // 가짜 패턴 방어
-                        }
-                        
-                        patterns.push({ text: `🕯️${patternName}`, color: "bg-amber-100 text-amber-800 border-amber-300" });
+
+                // 2. 프론트엔드 지표 기반 추세 패턴 분석 (MACD, 이평선 등 완벽 동기화)
+                if (tech.ma5 !== '-' && tech.ma20 !== '-') {
+                    let currentPriceNum = 0;
+                    if (livePortfolioPrices[ticker]) {
+                        currentPriceNum = parseInt(String(livePortfolioPrices[ticker]).replace(/,/g, ''), 10) || 0;
+                    } else {
+                        currentPriceNum = parseInt(String(data.price).replace(/,/g, '')) || 0;
                     }
-                });
-            }
 
-            // 2. 프론트엔드 지표 기반 추세 패턴 분석
-            if (tech.ma5 !== '-' && tech.ma20 !== '-') {
-                const p = parseInt(String(data.price).replace(/,/g, '')) || 0;
-                const m5 = parseInt(String(tech.ma5).replace(/,/g, ''));
-                const m20 = parseInt(String(tech.ma20).replace(/,/g, ''));
-                const m60 = parseInt(String(tech.ma60).replace(/,/g, ''));
-                const rsi = parseFloat(tech.rsi);
-                
-                // 추세 및 크로스 패턴
-                if (m5 > m20 && m20 > m60) patterns.push({ text: "🔥완벽 정배열(상승)", color: "bg-red-100 text-red-700 border-red-200" });
-                else if (m5 < m20 && m20 < m60) patterns.push({ text: "❄️역배열(하락)", color: "bg-blue-100 text-blue-700 border-blue-200" });
-                
-                if (p > m20 && m5 <= m20) patterns.push({ text: "🚀20일선 돌파", color: "bg-emerald-100 text-emerald-700 border-emerald-200" });
-                else if (p < m20 && m5 >= m20) patterns.push({ text: "⚠️20일선 이탈", color: "bg-slate-200 text-slate-700 border-slate-300" });
+                    const m5 = parseInt(String(tech.ma5).replace(/,/g, '')) || 0;
+                    const m20 = parseInt(String(tech.ma20).replace(/,/g, '')) || 0;
+                    const m60 = parseInt(String(tech.ma60).replace(/,/g, '')) || 0;
+                    const rsi = parseFloat(tech.rsi) || 50;
+                    const macd = parseFloat(String(tech.macd).replace(/,/g, ''));
 
-                // 보조지표 패턴
-                if (rsi <= 30) patterns.push({ text: "💧RSI 과매도(바닥권)", color: "bg-purple-100 text-purple-700 border-purple-200" });
-                else if (rsi >= 70) patterns.push({ text: "🌋RSI 과매수(과열)", color: "bg-rose-100 text-rose-700 border-rose-200" });
-                
-                // 🌟 볼린저 밴드 실시간 터치/돌파 패턴 감지
-                if (tech.bbUpper !== '-' && tech.bbLower !== '-') {
-                    const bbU = parseInt(tech.bbUpper);
-                    const bbL = parseInt(tech.bbLower);
+                    // ① 이평선 상승 신호 (관심종목과 동일)
+                    if (currentPriceNum > m20 && m5 <= m20) patterns.push({ text: "🚀20일선 돌파", color: "bg-emerald-100 text-emerald-700 border-emerald-200" });
+                    if (currentPriceNum > m60 && m20 <= m60) patterns.push({ text: "🚀60일선 돌파", color: "bg-emerald-100 text-emerald-700 border-emerald-200" });
+                    if (m5 > m20 && m5 < m20 * 1.05) patterns.push({ text: "✨골든크로스", color: "bg-amber-100 text-amber-700 border-amber-300" });
+                    if (m5 > m20 && m20 > m60) patterns.push({ text: "🔥완벽 정배열", color: "bg-red-100 text-red-700 border-red-200" });
                     
-                    if (p >= bbU) {
-                        patterns.push({ text: "🔥볼린저 상단 돌파(과열)", color: "bg-orange-100 text-orange-700 border-orange-300" });
-                    } else if (p <= bbL) {
-                        patterns.push({ text: "🎯볼린저 하단 터치(매수찬스)", color: "bg-cyan-100 text-cyan-800 border-cyan-300" });
+                    // 하락/이탈 경고 신호 (대시보드 전용)
+                    if (currentPriceNum < m20 && m5 >= m20) patterns.push({ text: "⚠️20일선 이탈", color: "bg-slate-200 text-slate-700 border-slate-300" });
+                    if (m5 < m20 && m20 < m60) patterns.push({ text: "❄️역배열(하락)", color: "bg-blue-100 text-blue-700 border-blue-200" });
+
+                    // ② RSI (관심종목 로직인 30~45 반등 포함)
+                    if (rsi >= 30 && rsi <= 45) patterns.push({ text: "📈RSI 반등", color: "bg-purple-100 text-purple-700 border-purple-200" });
+                    else if (rsi < 30) patterns.push({ text: "💧RSI 과매도(바닥)", color: "bg-purple-100 text-purple-700 border-purple-200" });
+                    else if (rsi >= 70) patterns.push({ text: "🌋RSI 과매수(과열)", color: "bg-slate-200 text-slate-700 border-slate-300" });
+
+                    // ③ MACD 양수 (관심종목과 동일)
+                    if (!isNaN(macd) && macd > 0) patterns.push({ text: "🧲MACD 양수", color: "bg-rose-100 text-rose-700 border-rose-200" });
+
+                    // ④ 볼린저 밴드 하단지지 / 상단돌파
+                    if (tech.bbUpper !== '-' && tech.bbLower !== '-') {
+                        const bbU = parseInt(tech.bbUpper);
+                        const bbL = parseInt(tech.bbLower);
+
+                        if (currentPriceNum >= bbL && currentPriceNum <= bbL * 1.05) {
+                            patterns.push({ text: "🎯BB 하단지지", color: "bg-cyan-100 text-cyan-800 border-cyan-300" });
+                        } else if (currentPriceNum >= bbU) {
+                            patterns.push({ text: "🔥BB 상단돌파(과열)", color: "bg-orange-100 text-orange-700 border-orange-300" });
+                        }
                     }
+
+                    if (patterns.length === 0) patterns.push({ text: "⚖️특이 패턴 없음", color: "bg-slate-100 text-slate-600 border-slate-200" });
+
+                    patternContainer.innerHTML = patterns.map(pt => 
+                        `<span class="text-[11px] font-extrabold px-2 py-0.5 rounded border ${pt.color} shadow-sm">${pt.text}</span>`
+                    ).join('');
+                } else {
+                    patternContainer.innerHTML = `<span class="text-[11px] text-slate-500">데이터 부족</span>`;
                 }
-                
-                if (patterns.length === 0) patterns.push({ text: "⚖️특이 패턴 없음", color: "bg-slate-100 text-slate-600 border-slate-200" });
-                
-                patternContainer.innerHTML = patterns.map(pt => 
-                    `<span class="text-[11px] font-extrabold px-2 py-0.5 rounded border ${pt.color} shadow-sm">${pt.text}</span>`
-                ).join('');
-            } else {
-                patternContainer.innerHTML = `<span class="text-[11px] text-slate-500">데이터 부족</span>`;
-            }
 
             aiParsedStrategy = {};
             const aiFields = ['aiBuyDown1', 'aiBuyDown2', 'aiBuyDown3', 'aiBuyUp1', 'aiBuyUp2', 'aiBuyUp3', 'aiSellProfit1', 'aiSellProfit2', 'aiSellProfit3', 'aiSellLoss1', 'aiSellLoss2', 'aiSellLoss3'];
