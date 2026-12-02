@@ -404,18 +404,17 @@ def fetch_stock_data(name, ticker):
                     elif upper_shadow1 >= body1 * 2.0 and lower_shadow1 <= body1 * 0.5:
                         pattern_str += "역망치형(양봉) " if c1 > o1 else "유성형(음봉) "
                 # =========================================================================
-                # 🌟 [실전 튜닝] 10대 상승 패턴 + 가짜 돌파(Fakeout) 균형 검증 알고리즘
+                # 🌟 [현실 튜닝] 10대 상승 패턴 + 가짜 돌파(Fakeout) 균형 검증 알고리즘
                 # =========================================================================
                 if len(closes) >= 60 and len(volumes) >= 20:
-                    # 0. 공통 검증 변수 (최근 3일 최대 거래량 반영 & 현실적 양봉 기준)
-                    avg_vol_20 = sum(volumes[-23:-3]) / 20 if sum(volumes[-23:-3]) > 0 else 1
-                    recent_max_vol = max(volumes[-3:])  # 최근 3일 내 돌파 거래량 발생 여부 확인
-                    vol_ratio = recent_max_vol / avg_vol_20
+                    # 0. 공통 검증 변수 (한국 시장 현실 반영: 거래량 및 캔들 조건 대폭 완화)
+                    avg_vol_20 = sum(volumes[-21:-1]) / 20 if sum(volumes[-21:-1]) > 0 else 1
+                    vol_ratio = volumes[-1] / avg_vol_20  # 오늘(최근) 거래량 배수
                     
                     body1 = abs(c1 - o1)
                     upper_shadow1 = h1 - max(o1, c1)
-                    # 당일 종가가 양봉이거나 20일선 위에서 버티며 극단적 피뢰침(윗꼬리가 몸통의 1.5배 초과)이 아닌 경우
-                    is_valid_candle = (c1 >= o1 * 0.995) and (upper_shadow1 <= max(body1, c1 * 0.01) * 1.5)
+                    # 캔들 조건 완화: 극단적인 피뢰침(윗꼬리가 몸통의 2.5배 초과)이 아니거나, 종가가 상승 마감(양봉 또는 전일 대비 상승)이면 통과
+                    is_valid_candle = (upper_shadow1 <= max(body1, c1 * 0.01) * 2.5) or (c1 >= closes[-2])
                     
                     ma5_val = sum(closes[-5:]) / 5
                     ma20_val = sum(closes[-20:]) / 20
@@ -425,7 +424,7 @@ def fetch_stock_data(name, ticker):
                     span_b = (max(highs[-52:]) + min(lows[-52:])) / 2
                     cloud_top = max(span_a, span_b)
 
-                    # 1. 국소 고점(Peaks)과 저점(Troughs) 탐색 (window=3으로 조정하여 60일 내 변곡점 포착률 정상화)
+                    # 1. 국소 고점(Peaks)과 저점(Troughs) 탐색 (window=3 유지)
                     def find_pivots(prices, window=3):
                         peaks, troughs = [], []
                         for i in range(window, len(prices) - window):
@@ -444,14 +443,14 @@ def fetch_stock_data(name, ticker):
                         t3_idx, t3 = troughs[-1]
                         neckline = max(peaks[-2][1], peaks[-1][1])
                         
-                        # ① 역헤드앤숄더: 머리(t2)가 양어깨보다 깊고 양어깨 편차 8% 이내 + 넥라인 부근/돌파
-                        if t2 < t1 and t2 < t3 and abs(t1 - t3) / t1 < 0.08:
-                            if c1 >= neckline * 0.97 and is_valid_candle and vol_ratio >= 1.1:
+                        # ① 역헤드앤숄더: 조건 대폭 완화 (양어깨 편차 12% 이내, 넥라인 돌파 임박 95% 수준도 허용)
+                        if t2 < t1 and t2 < t3 and abs(t1 - t3) / t1 < 0.12:
+                            if c1 >= neckline * 0.95 and is_valid_candle and vol_ratio >= 1.0:
                                 pattern_str += "역헤드앤숄더 "
                                 
-                        # ⑥ 삼중 바닥: 3개 저점 편차 4.5% 이내 + 세 번째 바닥이 앞 저점 크게 이탈 안 함
-                        if abs(t1 - t2)/t1 < 0.045 and abs(t2 - t3)/t2 < 0.045 and t3 >= min(t1, t2) * 0.97:
-                            if c1 >= neckline * 0.97 and is_valid_candle:
+                        # ⑥ 삼중 바닥: 3개 저점 편차 7% 이내
+                        if abs(t1 - t2)/t1 < 0.07 and abs(t2 - t3)/t2 < 0.07 and t3 >= min(t1, t2) * 0.95:
+                            if c1 >= neckline * 0.95 and is_valid_candle:
                                 pattern_str += "삼중 바닥 "
 
                     if len(peaks) >= 2 and len(troughs) >= 2:
@@ -460,23 +459,23 @@ def fetch_stock_data(name, ticker):
                         tr1_idx, tr1 = troughs[-2]
                         tr2_idx, tr2 = troughs[-1]
                         
-                        # ③ 상승 삼각수렴: 고점 수평(4.5% 이내) + 저점 상승 + 상단 저항선 부근/돌파
-                        if abs(p1 - p2)/p1 < 0.045 and tr2 > tr1 * 1.015:
-                            if c1 >= p2 * 0.98 and is_valid_candle:
+                        # ③ 상승 삼각수렴: 고점 수평(7% 이내 편차) + 저점 상승 + 상단 저항선 돌파 임박(96%)
+                        if abs(p1 - p2)/p1 < 0.07 and tr2 > tr1 * 1.01:
+                            if c1 >= p2 * 0.96 and is_valid_candle:
                                 pattern_str += "상승 삼각수렴 "
                                 
-                        # ⑤ 하락 쐐기형: 고점/저점 모두 낮아지나 하락폭 둔화 + 상단 추세선 돌파
+                        # ⑤ 하락 쐐기형: 고점/저점 모두 낮아지나 하락폭 둔화 + 상단 돌파 시도
                         if p2 < p1 and tr2 < tr1 and (p1 - p2) > (tr1 - tr2):
-                            if c1 > p2 * 0.99 and is_valid_candle:
+                            if c1 >= p2 * 0.96 and is_valid_candle:
                                 pattern_str += "하락 쐐기형 "
                                 
-                        # ⑨ 상승 박스권 돌파: 박스권 상단 돌파 후 안착 (불 트랩 방지)
-                        if abs(p1 - p2)/p1 < 0.05 and abs(tr1 - tr2)/tr1 < 0.05:
+                        # ⑨ 상승 박스권 돌파: 박스권(고점/저점 편차 7%) 상단 돌파 임박
+                        if abs(p1 - p2)/p1 < 0.07 and abs(tr1 - tr2)/tr1 < 0.07:
                             box_top = max(p1, p2)
-                            if c1 >= box_top * 0.995 and is_valid_candle and vol_ratio >= 1.15:
+                            if c1 >= box_top * 0.96 and is_valid_candle and vol_ratio >= 1.0:
                                 pattern_str += "상승 박스권 "
 
-                    # ② 컵앤핸들: 핸들 조정이 컵 깊이의 50% 미만 + 전고점 96% 이상 회복 돌파
+                    # ② 컵앤핸들: 컵 깊이 7% 이상, 핸들 조정 60% 미만 (한국 시장 휩소 고려)
                     if len(peaks) >= 2 and len(troughs) >= 2:
                         cup_left_high = max(closes[-60:-15])
                         cup_bottom = min(closes[-45:-5])
@@ -484,40 +483,40 @@ def fetch_stock_data(name, ticker):
                         handle_low = min(lows[-6:])
                         handle_drop = cup_left_high - handle_low
                         
-                        if cup_depth > cup_left_high * 0.07 and handle_drop < (cup_depth * 0.5):
-                            if c1 >= cup_left_high * 0.96 and is_valid_candle:
+                        if cup_depth > cup_left_high * 0.07 and handle_drop < (cup_depth * 0.6):
+                            if c1 >= cup_left_high * 0.95 and is_valid_candle:
                                 pattern_str += "컵앤핸들 "
 
-                    # ⑦ 원형 바닥: 60일 중반에 바닥 형성 후 20일선 위에서 넥라인 회복
+                    # ⑦ 원형 바닥: 60일 중반에 바닥 형성, 넥라인 회복 임박(95%)
                     min_60 = min(closes[-60:])
                     min_60_idx = closes[-60:].index(min_60)
                     neckline_round = max(closes[-60:-40])
-                    if 12 < min_60_idx < 48 and c1 >= neckline_round * 0.96 and c1 > ma20_val:
+                    if 10 < min_60_idx < 50 and c1 >= neckline_round * 0.95:
                         if is_valid_candle:
                             pattern_str += "원형 바닥 "
 
-                    # ④ 불 플래그 & ⑧ 불 페넌트: 20일 내 12%↑ 급등 후 조정이 상승분의 50% 미만
+                    # ④ 불 플래그 & ⑧ 불 페넌트: 20일 내 10%↑ 급등 후 조정 폭 완화(60% 미만)
                     if len(closes) >= 20:
                         pole_start = min(closes[-22:-12])
                         pole_top = max(closes[-18:-4])
                         pole_height = pole_top - pole_start
                         flag_low = min(lows[-5:])
                         
-                        if pole_height > pole_start * 0.12 and (pole_top - flag_low) < (pole_height * 0.5):
-                            if c1 >= pole_top * 0.96 and is_valid_candle:
-                                if highs[-2] <= highs[-5] * 1.01 and lows[-2] >= lows[-5] * 0.99:
+                        if pole_height > pole_start * 0.10 and (pole_top - flag_low) < (pole_height * 0.6):
+                            if c1 >= pole_top * 0.95 and is_valid_candle:
+                                if highs[-2] <= highs[-5] * 1.02 and lows[-2] >= lows[-5] * 0.98:
                                     pattern_str += "불 페넌트 "
                                 else:
                                     pattern_str += "불 플래그 "
 
-                    # ⑩ V자형 반등: 15일 내 8%↑ 급락 후 5일·20일선 동시 돌파 안착
+                    # ⑩ V자형 반등: 15일 내 7%↑ 급락 후 5일선 돌파
                     recent_15 = closes[-15:]
                     recent_min_idx = recent_15.index(min(recent_15))
                     if 2 < recent_min_idx < 13:
                         fall_rate = (recent_15[0] - recent_15[recent_min_idx]) / recent_15[0]
                         rise_rate = (c1 - recent_15[recent_min_idx]) / recent_15[recent_min_idx]
-                        if fall_rate > 0.08 and rise_rate > 0.06:
-                            if c1 > ma5_val and c1 > ma20_val and is_valid_candle:
+                        if fall_rate > 0.07 and rise_rate > 0.05:
+                            if c1 > ma5_val and is_valid_candle:
                                 pattern_str += "V자형 반등 "
 
                     # 🌟 [3단계 크로스 체크] 구름대 돌파 동반 시 고신뢰 태그 추가
