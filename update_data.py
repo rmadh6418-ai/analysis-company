@@ -171,8 +171,8 @@ def fetch_free_float_from_wisereport(session, ticker):
         return None, None, f"REQUEST_ERROR: {last_error.__class__.__name__}", None
     return None, None, "LABEL_NOT_FOUND", None
 
-# ================= AI 10대 패턴 자동 작도 차트 생성기 (고시인성 단일 대표 패턴 버전) ================= #
-def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, primary_pattern):
+# ================= AI 10대 패턴 자동 작도 차트 생성기 (돌파완료 / 돌파임박 구분 버전) ================= #
+def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, primary_pattern, status_tag="돌파완료"):
     os.makedirs("charts", exist_ok=True)
     save_path = f"charts/{ticker}.png"
     
@@ -209,7 +209,6 @@ def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, p
     local_peaks = [(idx - offset, val) for idx, val in peaks if idx >= offset]
     local_troughs = [(idx - offset, val) for idx, val in troughs if idx >= offset]
 
-    # 패턴명 영문 매핑 (서버 폰트 깨짐 방지용 라벨)
     eng_labels = {
         "역헤드앤숄더": "Inverse Head & Shoulders",
         "삼중 바닥": "Triple Bottom",
@@ -223,23 +222,23 @@ def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, p
         "V자형 반등": "V-Shape Rebound"
     }
     chart_title = eng_labels.get(primary_pattern, "AI Pattern")
+    is_confirmed = (status_tag == "돌파완료")
+    state_en = "BREAKOUT" if is_confirmed else "IMMINENT"
 
-    # 3. 대표 패턴 1개만 정밀 작도
+    # 3. 대표 패턴 1개 정밀 작도
     if primary_pattern in ["역헤드앤숄더", "삼중 바닥"] and len(local_troughs) >= 3:
         t_pts = local_troughs[-3:]
         ax.plot([p[0] for p in t_pts], [p[1] for p in t_pts], color='#2563eb', linestyle='--', linewidth=2.5, marker='o', markersize=7, label='Bottom Support', zorder=6)
         if len(local_peaks) >= 2:
             neck_y = max(local_peaks[-2][1], local_peaks[-1][1])
             start_x = local_peaks[-2][0]
-            ax.plot([start_x, n-1], [neck_y, neck_y], color='#dc2626', linewidth=2.6, label='Neckline (Breakout)', zorder=6)
+            ax.plot([start_x, n-1], [neck_y, neck_y], color='#dc2626', linewidth=2.6, label='Neckline (Target)', zorder=6)
 
     elif primary_pattern in ["상승 삼각수렴", "상승 박스권"] and len(local_peaks) >= 2 and len(local_troughs) >= 2:
         p1, p2 = local_peaks[-2], local_peaks[-1]
         tr1, tr2 = local_troughs[-2], local_troughs[-1]
         res_y = max(p1[1], p2[1])
-        # 수평 저항선 작도
         ax.plot([p1[0], n-1], [res_y, res_y], color='#dc2626', linewidth=2.6, label='Resistance Line', zorder=6)
-        # 하단 지지 추세선 작도
         slope_tr = (tr2[1] - tr1[1]) / max(1, (tr2[0] - tr1[0]))
         end_tr_y = tr2[1] + slope_tr * ((n - 1) - tr2[0])
         ax.plot([tr1[0], n-1], [tr1[1], end_tr_y], color='#2563eb', linewidth=2.5, label='Support Trend', zorder=6)
@@ -250,7 +249,6 @@ def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, p
         slope_p = (p2[1] - p1[1]) / max(1, (p2[0] - p1[0]))
         end_p_y = p2[1] + slope_p * ((n - 1) - p2[0])
         ax.plot([p1[0], n-1], [p1[1], end_p_y], color='#dc2626', linewidth=2.6, label='Upper Wedge', zorder=6)
-        
         slope_tr = (tr2[1] - tr1[1]) / max(1, (tr2[0] - tr1[0]))
         end_tr_y = tr2[1] + slope_tr * ((n - 1) - tr2[0])
         ax.plot([tr1[0], n-1], [tr1[1], end_tr_y], color='#2563eb', linewidth=2.5, label='Lower Wedge', zorder=6)
@@ -269,9 +267,7 @@ def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, p
         pole_start_idx = n - 18
         pole_top_idx = n - 6
         pole_top_val = max(c_arr[-15:-4])
-        # 깃대(상승 추세)
         ax.plot([pole_start_idx, pole_top_idx], [min(c_arr[-20:-10]), pole_top_val], color='#dc2626', linewidth=3.2, label='Flagpole', zorder=6)
-        # 깃발 상/하단 채널선 (거대한 박스 대신 깔끔한 채널선으로 작도)
         ax.plot([pole_top_idx, n-1], [max(h_arr[-6:]), max(h_arr[-3:])], color='#2563eb', linewidth=2.2, linestyle='--', label='Flag Channel', zorder=6)
         ax.plot([pole_top_idx, n-1], [min(l_arr[-6:]), min(l_arr[-3:])], color='#2563eb', linewidth=2.2, linestyle='--', zorder=6)
 
@@ -281,8 +277,9 @@ def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, p
         m_i = (n - 15) + rec_15.index(m_v)
         ax.plot([n-15, m_i, n-1], [c_arr[-15], m_v, c_arr[-1]], color='#dc2626', linewidth=2.8, marker='o', markersize=7, label='V-Rebound Path', zorder=6)
 
-    # 현재 종가 위치 강조 포인트
-    ax.scatter([n-1], [c_arr[-1]], color='#dc2626', s=65, zorder=7)
+    # 현재 종가 포인트 (돌파완료: 빨강 / 돌파임박: 주황)
+    dot_color = '#dc2626' if is_confirmed else '#d97706'
+    ax.scatter([n-1], [c_arr[-1]], color=dot_color, s=75, zorder=7)
 
     ax.grid(True, linestyle=':', alpha=0.45, color='#cbd5e1')
     ax.set_xlim(-1, n + 2)
@@ -291,10 +288,13 @@ def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, p
     ax.spines['top'].set_visible(False)
     ax.spines['left'].set_visible(False)
 
-    # 좌측 상단 패턴 제목 & 범례 표시
-    ax.text(0.02, 0.93, f"[{ticker}] {chart_title}", transform=ax.transAxes,
-            fontsize=11, fontweight='bold', color='#be123c',
-            bbox=dict(boxstyle='round,pad=0.3', facecolor='#fff1f2', edgecolor='#fecdd3'))
+    # 좌측 상단 배지 (돌파완료: 레드 톤 / 돌파임박: 앰버 톤)
+    badge_fg = '#be123c' if is_confirmed else '#b45309'
+    badge_bg = '#fff1f2' if is_confirmed else '#fef3c7'
+    badge_ec = '#fecdd3' if is_confirmed else '#fcd34d'
+    ax.text(0.02, 0.93, f"[{ticker}] {chart_title} ({state_en})", transform=ax.transAxes,
+            fontsize=11, fontweight='bold', color=badge_fg,
+            bbox=dict(boxstyle='round,pad=0.3', facecolor=badge_bg, edgecolor=badge_ec))
     ax.legend(loc='lower left', fontsize=8.5, framealpha=0.9)
 
     fig.tight_layout()
@@ -446,19 +446,21 @@ def fetch_stock_data(name, ticker):
                     elif upper_shadow1 >= body1 * 2.0 and lower_shadow1 <= body1 * 0.5:
                         pattern_str += "역망치형(양봉) " if c1 > o1 else "유성형(음봉) "
                 # =========================================================================
-                # 🌟 [정밀 타이트 튜닝] 10대 상승 패턴 엄선 + 중복 제거 알고리즘
+                # 🌟 [정밀 타이트 + 예비돌파 분리] 10대 상승 패턴 검증 알고리즘
                 # =========================================================================
                 if len(closes) >= 60 and len(volumes) >= 22:
                     try:
-                        # 0. 공통 검증 변수 (최근 2거래일 최대 거래량 & 윗꼬리 억제 양봉)
+                        # 0. 공통 검증 변수
                         avg_vol_20 = sum(volumes[-22:-2]) / 20 if sum(volumes[-22:-2]) > 0 else 1
                         recent_vol = max(volumes[-2:])
                         vol_ratio = recent_vol / avg_vol_20
                         
                         body1 = abs(c1 - o1)
                         upper_shadow1 = h1 - max(o1, c1)
-                        # 종가가 양봉이거나 전일 대비 상승이며, 피뢰침(윗꼬리가 몸통의 1.3배 초과)이 아닌 캔들
+                        # 돌파완료용 캔들: 양봉 또는 전일 대비 상승 + 피뢰침 억제
                         is_valid_candle = ((c1 >= o1) or (c1 >= closes[-2])) and (upper_shadow1 <= max(body1, c1 * 0.01) * 1.3)
+                        # 돌파임박용 캔들: 급락 음봉이 아니며 저항선 매물 출회(긴 윗꼬리)가 없는 상태
+                        is_imminent_candle = (c1 >= o1 * 0.99) and (upper_shadow1 <= max(body1, c1 * 0.01) * 1.2)
                         
                         ma5_val = sum(closes[-5:]) / 5
                         ma20_val = sum(closes[-20:]) / 20
@@ -466,6 +468,16 @@ def fetch_stock_data(name, ticker):
                         span_a = ((max(highs[-9:]) + min(lows[-9:])) / 2 + (max(highs[-26:]) + min(lows[-26:])) / 2) / 2
                         span_b = (max(highs[-52:]) + min(lows[-52:])) / 2
                         cloud_top = max(span_a, span_b)
+
+                        # 돌파완료 / 돌파임박 판별 헬퍼 함수
+                        def eval_breakout_state(res_price, brk_min, brk_max, min_vol, imm_min):
+                            if res_price <= 0:
+                                return ""
+                            if res_price * brk_min <= c1 <= res_price * brk_max and is_valid_candle and vol_ratio >= min_vol:
+                                return "돌파완료"
+                            if res_price * imm_min <= c1 < res_price * brk_min and c1 > ma5_val and c1 > ma20_val and is_imminent_candle:
+                                return "돌파임박"
+                            return ""
 
                         # 1. 독립 피봇(고점/저점) 탐색
                         def find_pivots(prices, window=3):
@@ -489,18 +501,20 @@ def fetch_stock_data(name, ticker):
                         rt = [t for t in troughs if t[0] >= offset_60]
 
                         # [그룹 A: 중기 바닥·추세 전환 패턴 (우선순위 순 1개만 채택)]
-                        macro_pattern = ""
+                        macro_pattern, macro_state = "", ""
                         if len(rt) >= 3 and len(rp) >= 2:
                             t1, t2, t3 = rt[-3][1], rt[-2][1], rt[-1][1]
                             neckline = max(rp[-2][1], rp[-1][1])
-                            # ① 역헤드앤숄더 (양어깨 오차 5% 이내, 넥라인 -1.5% ~ +7% 돌파 구간)
+                            # ① 역헤드앤숄더
                             if t2 < t1 and t2 < t3 and abs(t1 - t3) / t1 < 0.05:
-                                if neckline * 0.985 <= c1 <= neckline * 1.07 and is_valid_candle and vol_ratio >= 1.2:
-                                    macro_pattern = "역헤드앤숄더"
-                            # ⑥ 삼중 바닥 (3저점 오차 3.5% 이내)
+                                st = eval_breakout_state(neckline, 0.985, 1.07, 1.2, 0.96)
+                                if st:
+                                    macro_pattern, macro_state = "역헤드앤숄더", st
+                            # ⑥ 삼중 바닥
                             elif abs(t1 - t2)/t1 < 0.035 and abs(t2 - t3)/t2 < 0.035 and t3 >= min(t1, t2) * 0.98:
-                                if neckline * 0.985 <= c1 <= neckline * 1.07 and is_valid_candle and vol_ratio >= 1.15:
-                                    macro_pattern = "삼중 바닥"
+                                st = eval_breakout_state(neckline, 0.985, 1.07, 1.15, 0.96)
+                                if st:
+                                    macro_pattern, macro_state = "삼중 바닥", st
 
                         if not macro_pattern and len(rp) >= 2 and len(rt) >= 2:
                             cup_left_high = max(closes[-60:-15])
@@ -508,75 +522,90 @@ def fetch_stock_data(name, ticker):
                             cup_depth = cup_left_high - cup_bottom
                             handle_low = min(lows[-6:])
                             handle_drop = cup_left_high - handle_low
-                            # ② 컵앤핸들 (컵 깊이 8% 이상, 핸들 조정 45% 미만)
+                            # ② 컵앤핸들
                             if cup_depth >= cup_left_high * 0.08 and 0 < handle_drop <= (cup_depth * 0.45):
-                                if cup_left_high * 0.98 <= c1 <= cup_left_high * 1.06 and is_valid_candle and vol_ratio >= 1.15:
-                                    macro_pattern = "컵앤핸들"
+                                st = eval_breakout_state(cup_left_high, 0.98, 1.06, 1.15, 0.955)
+                                if st:
+                                    macro_pattern, macro_state = "컵앤핸들", st
 
                         if not macro_pattern:
                             min_60 = min(closes[-60:])
                             min_60_idx = closes[-60:].index(min_60)
                             neckline_round = max(closes[-60:-42])
-                            # ⑦ 원형 바닥 (중반 바닥 후 20일선 위 넥라인 돌파)
-                            if 15 <= min_60_idx <= 45 and neckline_round * 0.985 <= c1 <= neckline_round * 1.06:
-                                if c1 > ma20_val and is_valid_candle and vol_ratio >= 1.15:
-                                    macro_pattern = "원형 바닥"
+                            # ⑦ 원형 바닥
+                            if 15 <= min_60_idx <= 45 and c1 > ma20_val:
+                                st = eval_breakout_state(neckline_round, 0.985, 1.06, 1.15, 0.96)
+                                if st:
+                                    macro_pattern, macro_state = "원형 바닥", st
 
                         # [그룹 B: 단기 수렴·돌파·급반등 패턴 (우선순위 순 1개만 채택)]
-                        micro_pattern = ""
+                        micro_pattern, micro_state = "", ""
                         if len(rp) >= 2 and len(rt) >= 2:
                             p1, p2 = rp[-2][1], rp[-1][1]
                             tr1, tr2 = rt[-2][1], rt[-1][1]
                             box_top = max(p1, p2)
-                            # ③ 상승 삼각수렴 (고점 수평 오차 2.5% 이내 + 저점 뚜렷한 상승)
+                            # ③ 상승 삼각수렴
                             if abs(p1 - p2)/p1 < 0.025 and tr2 > tr1 * 1.015:
-                                if box_top * 0.985 <= c1 <= box_top * 1.06 and is_valid_candle and vol_ratio >= 1.15:
-                                    micro_pattern = "상승 삼각수렴"
-                            # ⑨ 상승 박스권 (상단 오차 2.5%, 하단 오차 3% 이내)
+                                st = eval_breakout_state(box_top, 0.985, 1.06, 1.15, 0.96)
+                                if st:
+                                    micro_pattern, micro_state = "상승 삼각수렴", st
+                            # ⑨ 상승 박스권
                             elif abs(p1 - p2)/p1 < 0.025 and abs(tr1 - tr2)/tr1 < 0.03:
-                                if box_top * 0.99 <= c1 <= box_top * 1.06 and is_valid_candle and vol_ratio >= 1.2:
-                                    micro_pattern = "상승 박스권"
-                            # ⑤ 하락 쐐기형 (고점·저점 모두 하락하되 수렴 후 상단 돌파)
+                                st = eval_breakout_state(box_top, 0.99, 1.06, 1.2, 0.96)
+                                if st:
+                                    micro_pattern, micro_state = "상승 박스권", st
+                            # ⑤ 하락 쐐기형
                             elif p2 < p1 * 0.985 and tr2 < tr1 * 0.99 and (p1 - p2) > (tr1 - tr2) * 1.1:
-                                if p2 * 0.99 <= c1 <= p2 * 1.06 and is_valid_candle and vol_ratio >= 1.1:
-                                    micro_pattern = "하락 쐐기형"
+                                st = eval_breakout_state(p2, 0.99, 1.06, 1.1, 0.965)
+                                if st:
+                                    micro_pattern, micro_state = "하락 쐐기형", st
 
                         if not micro_pattern and len(closes) >= 20:
                             pole_start = min(closes[-20:-10])
                             pole_top = max(closes[-15:-4])
                             pole_height = pole_top - pole_start
                             flag_low = min(lows[-5:])
-                            # ④ 불 플래그 & ⑧ 불 페넌트 (12%↑ 급등 후 조정이 45% 미만)
+                            # ④ 불 플래그 & ⑧ 불 페넌트
                             if pole_height >= pole_start * 0.12 and 0 < (pole_top - flag_low) <= (pole_height * 0.45):
+                                sub_name = "불 페넌트" if (highs[-2] <= highs[-5] * 1.015 and lows[-2] >= lows[-5] * 0.985) else "불 플래그"
                                 if pole_top * 0.98 <= c1 <= pole_top * 1.06 and is_valid_candle:
-                                    if highs[-2] <= highs[-5] * 1.015 and lows[-2] >= lows[-5] * 0.985:
-                                        micro_pattern = "불 페넌트"
-                                    else:
-                                        micro_pattern = "불 플래그"
+                                    micro_pattern, micro_state = sub_name, "돌파완료"
+                                elif pole_top * 0.955 <= c1 < pole_top * 0.98 and c1 > ma5_val and c1 > ma20_val and is_imminent_candle:
+                                    micro_pattern, micro_state = sub_name, "돌파임박"
 
                         if not micro_pattern:
                             recent_15 = closes[-15:]
                             recent_min_idx = recent_15.index(min(recent_15))
-                            # ⑩ V자형 반등 (9%↑ 급락 후 7%↑ 급반등 + 5·20일선 동시 돌파)
+                            # ⑩ V자형 반등 (이미 5·20일선 돌파 안착한 경우만 인정하므로 돌파완료)
                             if 2 <= recent_min_idx <= 12:
                                 max_before = max(recent_15[:recent_min_idx])
-                                fall_rate = (max_before - recent_15[recent_min_idx]) / max_before
-                                rise_rate = (c1 - recent_15[recent_min_idx]) / recent_15[recent_min_idx]
-                                if fall_rate >= 0.09 and rise_rate >= 0.07:
-                                    if c1 > ma5_val and c1 > ma20_val and is_valid_candle and vol_ratio >= 1.2:
-                                        micro_pattern = "V자형 반등"
+                                if max_before > 0 and recent_15[recent_min_idx] > 0:
+                                    fall_rate = (max_before - recent_15[recent_min_idx]) / max_before
+                                    rise_rate = (c1 - recent_15[recent_min_idx]) / recent_15[recent_min_idx]
+                                    if fall_rate >= 0.09 and rise_rate >= 0.07:
+                                        if c1 > ma5_val and c1 > ma20_val and is_valid_candle and vol_ratio >= 1.2:
+                                            micro_pattern, micro_state = "V자형 반등", "돌파완료"
 
-                        # 최종 선별 결과 조합 (최대 2개 패턴 + 구름대돌파)
-                        selected = [p for p in [macro_pattern, micro_pattern] if p]
-                        if selected:
-                            final_pattern = " ".join(selected)
+                        # 최종 선별 결과 조합
+                        candidates = []
+                        if macro_pattern: candidates.append((macro_pattern, macro_state))
+                        if micro_pattern: candidates.append((micro_pattern, micro_state))
+
+                        if candidates:
+                            # 하나라도 돌파완료가 있으면 돌파완료 우선 부여, 아니면 돌파임박
+                            overall_state = "돌파완료" if any(st == "돌파완료" for _, st in candidates) else "돌파임박"
+                            pattern_names = " ".join([p for p, _ in candidates])
+                            final_pattern = f"{overall_state} {pattern_names}"
                             if c1 > cloud_top:
                                 final_pattern += " 구름대돌파"
                             
+                            # 차트 작도용 대표 패턴 선정 (돌파완료 패턴 우선)
+                            confirmed_list = [p for p, st in candidates if st == "돌파완료"]
+                            primary_p = confirmed_list[0] if confirmed_list else candidates[0][0]
+                            
                             stock_info["chartPattern"] = final_pattern
                             stock_info["hasPatternChart"] = True
-                            # 차트 작도는 가장 우선순위가 높은 대표 패턴 1개(selected[0])만 깔끔하게 그립니다.
-                            generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, selected[0])
+                            generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, primary_p, overall_state)
 
                     except Exception as loop_e:
                         print(f"[{ticker}] 패턴 연산 에러: {loop_e}")
