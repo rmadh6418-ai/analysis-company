@@ -1881,6 +1881,7 @@
                     if (cp.includes('상승 박스권')) item._upwardSignals.push('박스권돌파');
                     if (cp.includes('V자형')) item._upwardSignals.push('V자반등');
                     if (cp.includes('적삼병')) item._upwardSignals.push('적삼병');
+                    if (cp.includes('구름대돌파')) item._upwardSignals.push('구름대돌파');
                     
                     // 일반 '상승', '돌파' 텍스트 처리
                     if (cp.includes('상승') && !cp.includes('상승 삼각수렴') && !cp.includes('상승 박스권')) item._upwardSignals.push('상승캔들');
@@ -2597,6 +2598,7 @@
                 if (cp.includes('상승 박스권')) patterns.push({ text: '📦박스권돌파', color: 'bg-rose-100 text-rose-700 border-rose-200' });
                 if (cp.includes('V자형')) patterns.push({ text: '✌️V자반등', color: 'bg-rose-100 text-rose-700 border-rose-200' });
                 if (cp.includes('적삼병')) patterns.push({ text: '📈적삼병', color: 'bg-rose-100 text-rose-700 border-rose-200' });
+                if (cp.includes('구름대돌파')) patterns.push({ text: '☁️구름대돌파(고신뢰)', color: 'bg-indigo-100 text-indigo-700 border-indigo-300' });
                 
                 if (cp.includes('상승') && !cp.includes('상승 삼각수렴') && !cp.includes('상승 박스권')) patterns.push({ text: '🕯️상승캔들', color: 'bg-rose-100 text-rose-700 border-rose-200' });
                 if (cp.includes('돌파') && !cp.includes('상승 박스권')) patterns.push({ text: '🕯️돌파캔들', color: 'bg-rose-100 text-rose-700 border-rose-200' });
