@@ -1856,24 +1856,37 @@
                 filteredWatchlist = filteredWatchlist.filter(item => item._foreignIncDays >= 5);
             }
 
-            // 👇 1. 시그널 뱃지 데이터 저장 로직 (이걸로 덮어씌우세요) 👇
+            // 👇 1. MACD 지표까지 포함된 최강 상승 신호 완전판 (이걸로 덮어씌우세요) 👇
             if (sortMode === 'filter_upward_foreign') {
                 filteredWatchlist = filteredWatchlist.filter(item => {
-                    item._upwardSignals = []; // 🎯 감지된 상승 신호를 담을 장바구니
+                    item._upwardSignals = []; 
                     
                     const qData = globalQuantData ? globalQuantData[item.ticker] : null;
                     const cp = qData && qData.chartPattern ? qData.chartPattern : '';
                     const tech = qData && qData.tech ? qData.tech : null;
                     
-                    // 하락 암시 캔들이 있으면 무조건 탈락
-                    if (cp.includes('하락') || cp.includes('이탈') || cp.includes('흑삼병')) return false;
+                    // 🚨 하락 암시 캔들 탈락 (단, '하락 쐐기형'은 강력한 상승 패턴이므로 구제)
+                    const isBearishCandle = (cp.includes('하락') && !cp.includes('하락 쐐기형')) || cp.includes('이탈') || cp.includes('흑삼병');
+                    if (isBearishCandle) return false;
 
-                    // 캔들 기준 상승 패턴 뱃지 달기
-                    if (cp.includes('상승')) item._upwardSignals.push('상승캔들');
-                    if (cp.includes('돌파')) item._upwardSignals.push('돌파캔들');
+                    // 🌟 10대 상승 패턴 뱃지 달기
+                    if (cp.includes('역헤드앤숄더')) item._upwardSignals.push('역헤드앤숄더');
+                    if (cp.includes('컵앤핸들')) item._upwardSignals.push('컵앤핸들');
+                    if (cp.includes('상승 삼각수렴') || cp.includes('삼각수렴')) item._upwardSignals.push('삼각수렴');
+                    if (cp.includes('불 플래그')) item._upwardSignals.push('불플래그');
+                    if (cp.includes('하락 쐐기형')) item._upwardSignals.push('하락쐐기형');
+                    if (cp.includes('삼중 바닥')) item._upwardSignals.push('삼중바닥');
+                    if (cp.includes('원형 바닥')) item._upwardSignals.push('원형바닥');
+                    if (cp.includes('불 페넌트')) item._upwardSignals.push('불페넌트');
+                    if (cp.includes('상승 박스권')) item._upwardSignals.push('박스권돌파');
+                    if (cp.includes('V자형')) item._upwardSignals.push('V자반등');
                     if (cp.includes('적삼병')) item._upwardSignals.push('적삼병');
                     
-                    // 차트 및 보조지표 종합 상승 신호 뱃지 달기
+                    // 일반 '상승', '돌파' 텍스트 처리
+                    if (cp.includes('상승') && !cp.includes('상승 삼각수렴') && !cp.includes('상승 박스권')) item._upwardSignals.push('상승캔들');
+                    if (cp.includes('돌파') && !cp.includes('상승 박스권')) item._upwardSignals.push('돌파캔들');
+                    
+                    // 차트 및 보조지표 종합 상승 신호 뱃지 달기 (MACD 추가)
                     if (tech && tech.ma5 !== '-' && tech.ma20 !== '-') {
                         let currentPriceNum = 0;
                         if (livePortfolioPrices[item.ticker]) {
@@ -1887,11 +1900,17 @@
                         const m60 = parseInt(String(tech.ma60).replace(/,/g, '')) || 0;
                         const rsi = parseFloat(tech.rsi) || 50;
                         
+                        // 👈 MACD 값을 가져오고 콤마 제거 후 숫자로 변환
+                        const macd = parseFloat(String(tech.macd).replace(/,/g, '')); 
+                        
                         if (currentPriceNum > m20 && m5 <= m20) item._upwardSignals.push('20일선 돌파');
                         if (currentPriceNum > m60 && m20 <= m60) item._upwardSignals.push('60일선 돌파');
                         if (m5 > m20 && m5 < m20 * 1.05) item._upwardSignals.push('골든크로스');
                         if (m5 > m20 && m20 > m60) item._upwardSignals.push('정배열');
                         if (rsi >= 30 && rsi <= 45) item._upwardSignals.push('RSI 반등');
+                        
+                        // 👈 MACD 값이 양수(0선 이상)이면 강력한 추세 상승 신호로 뱃지 달기
+                        if (!isNaN(macd) && macd > 0) item._upwardSignals.push('MACD 양수');
                         
                         if (tech.bbLower && tech.bbLower !== '-') {
                             const bbL = parseInt(tech.bbLower);
