@@ -538,6 +538,18 @@ def fetch_stock_data(name, ticker):
                         if pattern_str.strip() and c1 > cloud_top:
                             pattern_str += "구름대돌파 "
                             
+                        # 👇👇👇 [치명적 누락 해결: 찾아낸 패턴을 JSON에 저장하고 차트를 그리는 핵심 로직] 👇👇👇
+                        if pattern_str.strip():
+                            stock_info["chartPattern"] = pattern_str.strip()
+                            
+                            target_10 = ["역헤드앤숄더", "컵앤핸들", "상승 삼각수렴", "불 플래그", "하락 쐐기형",
+                                         "삼중 바닥", "원형 바닥", "불 페넌트", "상승 박스권", "V자형 반등"]
+                            if any(p in pattern_str for p in target_10):
+                                stock_info["hasPatternChart"] = True
+                                # 봇이 직접 차트 이미지를 생성하여 charts 폴더에 저장
+                                generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, pattern_str)
+                        # 👆👆👆 ---------------------------------------------------------------------- 👆👆👆
+                            
                     except Exception as loop_e:
                         print(f"[{ticker}] 패턴 연산 에러: {loop_e}")
                 # =========================================================================
