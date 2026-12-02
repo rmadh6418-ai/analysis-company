@@ -3656,6 +3656,7 @@ ${text}`;
                 case 'WTI 국제유가': symbol = "TVC:USOIL"; break;
                 case '순금 1돈': symbol = "TVC:GOLD"; break;
                 case '은 1돈': symbol = "TVC:SILVER"; break;
+                case '구리 선물': symbol = "COMEX:HG1!"; break;
                 case '나스닥': symbol = "NASDAQ:NDX"; break;
                 case 'S&P 500': symbol = "SP:SPX"; break;
                 case '다우존스': symbol = "DJ:DJI"; break;
@@ -3808,6 +3809,8 @@ ${text}`;
                         <span class="text-slate-600 px-2">|</span>
                         ${extractUsMacroByText('VIX', 'VIX 지수')}
                         ${extractUsMacroByText('공포지수', 'Fear & Greed')}
+                        <span class="text-slate-600 px-2">|</span>
+                        ${extractUsMacroByText('구리', '구리 선물')}
                     `;
                 }
             } catch (e) {
