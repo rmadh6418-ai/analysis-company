@@ -2306,29 +2306,37 @@
             
             document.getElementById('naverVolume').textContent = data.volume && data.volume !== "-" ? data.volume : "N/A";
 
-            // 🌟 당일 거래량 증감(전일비) 계산 및 UI 반영 로직 추가
+            // 🌟 당일 거래량 증감(전일비) 계산 및 UI 반영 로직 개선 (오류 수정판)
             const volChangeEl = document.getElementById('naverVolumeChange');
             if (volChangeEl && data.volume && data.volume !== "-") {
-                let curVol = parseInt(String(data.volume).replace(/,/g, '')) || 0; // 네이버 실시간 당일 거래량
+                // 숫자 외의 문자(콤마 등)를 완벽히 제거하고 정수만 추출
+                let curVol = parseInt(String(data.volume).replace(/[^0-9]/g, '')) || 0; 
                 let prevVol = 0;
                 
-                // 서버(quant_data.json)의 어제자 거래량 가져오기
+                // 파이썬 데이터에서 추출 (글자가 섞여 있어도 숫자만 강제 추출)
                 if (globalQuantData && globalQuantData[data.ticker]) {
-                    prevVol = parseInt(String(globalQuantData[data.ticker].prevVolume || globalQuantData[data.ticker].volume || '').replace(/,/g, '')) || 0;
+                    const qData = globalQuantData[data.ticker];
+                    let rawPrev = String(qData.prevVolume || qData.volume || '0').replace(/[^0-9]/g, '');
+                    prevVol = parseInt(rawPrev) || 0;
                 }
 
                 if (curVol > 0 && prevVol > 0) {
-                    let volRatio = (curVol / prevVol) * 100; // 전일비 비율(%)
-                    
-                    // 전일 거래량을 돌파(100% 이상)했으면 빨간색 불꽃, 아니면 파란색 눈꽃
-                    let volColor = volRatio >= 100 ? "text-rose-600 bg-rose-50 border-rose-200" : "text-blue-600 bg-blue-50 border-blue-200";
-                    let volIcon = volRatio >= 100 ? "🔥" : "❄️";
-                    
-                    volChangeEl.className = `flex-1 text-[11px] font-bold text-center px-1 py-0.5 rounded border ${volColor} whitespace-nowrap`;
-                    volChangeEl.innerHTML = `${volIcon} 전일비 ${volRatio.toFixed(1)}%`;
+                    if (curVol === prevVol) {
+                        // 파이썬 봇이 방금 돌아서 실시간 거래량과 완전히 동일해진 경우
+                        volChangeEl.className = `flex-1 text-[11px] font-bold text-center px-1 py-0.5 rounded border text-emerald-600 bg-emerald-50 border-emerald-200 whitespace-nowrap`;
+                        volChangeEl.innerHTML = `✅ 금일 데이터 동기화`;
+                    } else {
+                        let volRatio = (curVol / prevVol) * 100;
+                        let volColor = volRatio >= 100 ? "text-rose-600 bg-rose-50 border-rose-200" : "text-blue-600 bg-blue-50 border-blue-200";
+                        let volIcon = volRatio >= 100 ? "🔥" : "❄️";
+                        
+                        volChangeEl.className = `flex-1 text-[11px] font-bold text-center px-1 py-0.5 rounded border ${volColor} whitespace-nowrap`;
+                        volChangeEl.innerHTML = `${volIcon} 전일비 ${volRatio.toFixed(1)}%`;
+                    }
                 } else {
+                    // 데이터가 비어있을 때 '분석불가' 대신 자연스럽게 대기 상태 표시
                     volChangeEl.className = `flex-1 text-[11px] font-bold text-center px-1 py-0.5 rounded border text-slate-500 bg-slate-100 border-slate-200 whitespace-nowrap`;
-                    volChangeEl.innerHTML = `분석불가`;
+                    volChangeEl.innerHTML = `전일 데이터 대기중`;
                 }
             }
 
