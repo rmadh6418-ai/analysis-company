@@ -1784,6 +1784,7 @@
                     <option value="foreign_desc" ${currentSort==='foreign_desc'?'selected':''}>💰 외인증감 상위순</option>
                     <option value="foreign_asc" ${currentSort==='foreign_asc'?'selected':''}>💸 외인증감 하위순</option>
                     <option value="filter_foreign_5days" ${currentSort==='filter_foreign_5days'?'selected':''}>🔥 외인 5일 연속매수</option>
+                    <option value="filter_upward_foreign" ${currentSort==='filter_upward_foreign'?'selected':''}>🚀 외인 매수 + 상승패턴</option>
                 </select>`;
 
                 filterContainer.innerHTML = filterHtml;
@@ -1855,6 +1856,16 @@
                 filteredWatchlist = filteredWatchlist.filter(item => item._foreignIncDays >= 5);
             }
 
+            // 👇 여기서부터 7줄을 새로 추가하세요 👇
+            if (sortMode === 'filter_upward_foreign') {
+                filteredWatchlist = filteredWatchlist.filter(item => {
+                    const qData = globalQuantData ? globalQuantData[item.ticker] : null;
+                    const cp = qData && qData.chartPattern ? qData.chartPattern : '';
+                    const hasPattern = cp.includes('상승') || cp.includes('돌파') || cp.includes('적삼병') || cp.includes('장악형');
+                    return item._foreignChange > 0 && (item._changeRate > 0 || hasPattern);
+                });
+            }
+
             filteredWatchlist.sort((a, b) => {
                 if (sortMode === 'change_desc') return b._changeRate - a._changeRate;
                 if (sortMode === 'change_asc') return a._changeRate - b._changeRate;
@@ -1866,6 +1877,8 @@
                 // 👇 이 1줄을 새로 추가하세요 (연속 매수 일수가 높은 순서대로 정렬) 👇
                 if (sortMode === 'filter_foreign_5days') return b._foreignIncDays - a._foreignIncDays;
 
+                if (sortMode === 'filter_upward_foreign') return b._changeRate - a._changeRate;
+                
                 if (a._sector !== b._sector) return a._sector.localeCompare(b._sector, 'ko');
                 return a.corpName.localeCompare(b.corpName, 'ko');
             });
