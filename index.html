@@ -1881,11 +1881,13 @@
                     if (cp.includes('상승 박스권')) item._upwardSignals.push('박스권돌파');
                     if (cp.includes('V자형')) item._upwardSignals.push('V자반등');
                     if (cp.includes('적삼병')) item._upwardSignals.push('적삼병');
+                    if (cp.includes('돌파완료')) item._upwardSignals.push('돌파완료');
+                    if (cp.includes('돌파임박')) item._upwardSignals.push('돌파임박');
                     if (cp.includes('구름대돌파')) item._upwardSignals.push('구름대돌파');
                     
                     // 일반 '상승', '돌파' 텍스트 처리
-                    if (cp.includes('상승') && !cp.includes('상승 삼각수렴') && !cp.includes('상승 박스권')) item._upwardSignals.push('상승캔들');
-                    if (cp.includes('돌파') && !cp.includes('상승 박스권')) item._upwardSignals.push('돌파캔들');
+                    if (cp.includes('상승') && !cp.iif (cp.includes('상승') && !cp.includes('상승 삼각수렴') && !cp.includes('상승 박스권')) item._upwardSignals.push('상승캔들');
+                    if (cp.includes('돌파') && !cp.includes('상승 박스권') && !cp.includes('구름대돌파') && !cp.includes('돌파완료') && !cp.includes('돌파임박')) item._upwardSignals.push('돌파캔들');
                     
                     // 차트 및 보조지표 종합 상승 신호 뱃지 달기 (MACD 추가)
                     if (tech && tech.ma5 !== '-' && tech.ma20 !== '-') {
@@ -2335,9 +2337,10 @@
                 const cp = globalQuantData[cleanTicker].chartPattern || '';
                 const target10 = ["역헤드앤숄더", "컵앤핸들", "상승 삼각수렴", "불 플래그", "하락 쐐기형", "삼중 바닥", "원형 바닥", "불 페넌트", "상승 박스권", "V자형 반등"];
                 const matched = target10.filter(p => cp.includes(p));
+                const statePrefix = cp.includes('돌파완료') ? '⚡돌파완료 · ' : (cp.includes('돌파임박') ? '⏳돌파임박 · ' : '');
                 if (matched.length > 0 || globalQuantData[cleanTicker].hasPatternChart) {
                     hasPatternChart = true;
-                    detectedBadgeText = matched.join(' · ');
+                    detectedBadgeText = statePrefix + matched.join(' · ');
                 }
             }
 
@@ -2599,6 +2602,8 @@
                 if (cp.includes('V자형')) patterns.push({ text: '✌️V자반등', color: 'bg-rose-100 text-rose-700 border-rose-200' });
                 if (cp.includes('적삼병')) patterns.push({ text: '📈적삼병', color: 'bg-rose-100 text-rose-700 border-rose-200' });
                 if (cp.includes('구름대돌파')) patterns.push({ text: '☁️구름대돌파(고신뢰)', color: 'bg-indigo-100 text-indigo-700 border-indigo-300' });
+                if (cp.includes('돌파완료')) patterns.push({ text: '⚡돌파완료', color: 'bg-rose-600 text-white border-rose-700' });
+                if (cp.includes('돌파임박')) patterns.push({ text: '⏳돌파임박', color: 'bg-amber-100 text-amber-800 border-amber-300' });
                 
                 if (cp.includes('상승') && !cp.includes('상승 삼각수렴') && !cp.includes('상승 박스권')) patterns.push({ text: '🕯️상승캔들', color: 'bg-rose-100 text-rose-700 border-rose-200' });
                 if (cp.includes('돌파') && !cp.includes('상승 박스권')) patterns.push({ text: '🕯️돌파캔들', color: 'bg-rose-100 text-rose-700 border-rose-200' });
