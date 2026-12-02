@@ -2327,6 +2327,37 @@
             const tvLink = `https://kr.tradingview.com/chart/?symbol=KRX%3A${cleanTicker}`;
             const naverLink = `https://finance.naver.com/item/fchart.naver?code=${cleanTicker}`;
 
+            // 👇 1. 10대 패턴 모두 포함된 오버레이 텍스트 만들기
+            let patternOverlayHtml = '';
+            if (lastFetchedData && globalQuantData && globalQuantData[cleanTicker]) {
+                const cp = globalQuantData[cleanTicker].chartPattern || '';
+                let detectedPatterns = [];
+                
+                // 10대 상승 패턴 전부 오버레이 텍스트로 변환
+                if (cp.includes('역헤드앤숄더')) detectedPatterns.push('🚀 역헤드앤숄더 형성');
+                if (cp.includes('컵앤핸들')) detectedPatterns.push('☕ 컵앤핸들(U자형 반등) 포착');
+                if (cp.includes('상승 삼각수렴') || cp.includes('삼각수렴')) detectedPatterns.push('📐 상승 삼각수렴 돌파 임박');
+                if (cp.includes('불 플래그')) detectedPatterns.push('🚩 불 플래그(깃발형) 패턴');
+                if (cp.includes('하락 쐐기형')) detectedPatterns.push('🔽 하락 쐐기형 수렴 후 반등');
+                if (cp.includes('삼중 바닥')) detectedPatterns.push('🌊 강력한 삼중 바닥 지지');
+                if (cp.includes('원형 바닥')) detectedPatterns.push('🥣 원형 바닥(U자형) 지지');
+                if (cp.includes('불 페넌트')) detectedPatterns.push('🚩 불 페넌트(삼각 깃발) 상승');
+                if (cp.includes('박스권')) detectedPatterns.push('📦 박스권 상단 돌파');
+                if (cp.includes('V자형')) detectedPatterns.push('✌️ V자형 단기 급반등');
+                if (cp.includes('적삼병')) detectedPatterns.push('📈 적삼병(3일 연속 상승) 출현');
+                
+                if (detectedPatterns.length > 0) {
+                    patternOverlayHtml = `
+                        <div class="absolute inset-0 bg-rose-500/10 z-10 flex items-center justify-center pointer-events-none rounded-lg border-2 border-rose-500/30">
+                            <div class="bg-white/90 backdrop-blur-sm px-4 py-2 rounded-xl shadow-lg border border-rose-200 text-center animate-pulse mt-10">
+                                <span class="text-xs font-bold text-slate-500 block mb-1">AI 캔들 패턴 감지</span>
+                                <span class="text-sm font-black text-rose-600">${detectedPatterns.join('<br>')}</span>
+                            </div>
+                        </div>
+                    `;
+                }
+            }
+
             container.innerHTML = `
                 <div class="flex flex-col h-full w-full bg-white">
                     <div class="flex flex-col md:flex-row justify-between items-center mb-3 px-1 gap-2 border-b border-slate-100 pb-3">
@@ -2342,14 +2373,17 @@
                             </button>
                         </div>
                     </div>
-                    
+
                     <div class="flex-1 flex flex-col items-center justify-center bg-slate-50 border border-slate-200 rounded-lg overflow-hidden p-2 relative group">
-                        <div class="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-300 bg-white/80 p-1 rounded backdrop-blur-sm">
+                        <!-- 👇 2. 차트 이미지 바로 위에 반투명 패턴 오버레이 레이어 추가 -->
+                        ${patternOverlayHtml}
+                        
+                        <div class="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-300 bg-white/80 p-1 rounded backdrop-blur-sm z-20">
                             <button onclick="document.getElementById('naver_img').src='https://ssl.pstatic.net/imgfinance/chart/item/candle/day/${cleanTicker}.png?sidcode=' + new Date().getTime()" class="text-[11px] font-bold bg-white border border-slate-300 hover:bg-blue-50 text-slate-700 px-2.5 py-1 rounded shadow-sm">일봉</button>
                             <button onclick="document.getElementById('naver_img').src='https://ssl.pstatic.net/imgfinance/chart/item/candle/week/${cleanTicker}.png?sidcode=' + new Date().getTime()" class="text-[11px] font-bold bg-white border border-slate-300 hover:bg-emerald-50 text-slate-700 px-2.5 py-1 rounded shadow-sm">주봉</button>
                             <button onclick="document.getElementById('naver_img').src='https://ssl.pstatic.net/imgfinance/chart/item/candle/month/${cleanTicker}.png?sidcode=' + new Date().getTime()" class="text-[11px] font-bold bg-white border border-slate-300 hover:bg-purple-50 text-slate-700 px-2.5 py-1 rounded shadow-sm">월봉</button>
                         </div>
-                        <img id="naver_img" src="https://ssl.pstatic.net/imgfinance/chart/item/candle/day/${cleanTicker}.png?sidcode=${timestamp}" alt="대시보드 요약 차트" class="w-full h-full object-contain mix-blend-multiply">
+                        <img id="naver_img" src="https://ssl.pstatic.net/imgfinance/chart/item/candle/day/${cleanTicker}.png?sidcode=${timestamp}" alt="대시보드 요약 차트" class="w-full h-full object-contain mix-blend-multiply relative z-0">
                     </div>
                 </div>
             `;
