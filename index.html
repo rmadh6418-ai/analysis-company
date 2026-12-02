@@ -1156,7 +1156,7 @@
             try {
                 // 🌟 3초 타임아웃 강제 설정 (무한 로딩 방지)
                 const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 3000);
+                const timeoutId = setTimeout(() => controller.abort(), 8000);
                 
                 const res = await fetch(GAS_URL + "?_=" + Date.now(), { signal: controller.signal });
                 clearTimeout(timeoutId); // 성공 시 타이머 해제
@@ -1207,7 +1207,7 @@
             // 🌟 1. 설정 파일 로드 (타임아웃 2초)
             try {
                 const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 2000);
+                const timeoutId = setTimeout(() => controller.abort(), 8000);
                 const configRes = await fetch('./config.json?v=' + new Date().getTime(), { cache: 'no-store', signal: controller.signal });
                 clearTimeout(timeoutId);
                 if(configRes.ok) {
