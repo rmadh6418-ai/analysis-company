@@ -3794,6 +3794,7 @@ ${text}`;
                     };
 
                     tickerHtml += `
+                        ${extractUsMacroByText('구리', '구리 선물')}
                         <span class="text-slate-600 px-2">|</span>
                         <span class="bg-purple-900/50 text-purple-300 font-extrabold text-[10px] px-1.5 py-0.5 rounded border border-purple-500/30">🇺🇸 글로벌 지수</span>
                         ${extractUsMacroByText('나스닥', '나스닥')}
@@ -3809,8 +3810,6 @@ ${text}`;
                         <span class="text-slate-600 px-2">|</span>
                         ${extractUsMacroByText('VIX', 'VIX 지수')}
                         ${extractUsMacroByText('공포지수', 'Fear & Greed')}
-                        <span class="text-slate-600 px-2">|</span>
-                        ${extractUsMacroByText('구리', '구리 선물')}
                     `;
                 }
             } catch (e) {
