@@ -314,6 +314,76 @@ def fetch_stock_data(name, ticker):
                     # 윗꼬리가 몸통의 2배 이상, 밑꼬리는 매우 짧음 (역망치/유성형: 단기 고점 신호)
                     elif upper_shadow1 >= body1 * 2.0 and lower_shadow1 <= body1 * 0.5:
                         pattern_str += "역망치형(양봉) " if c1 > o1 else "유성형(음봉) "
+                # =========================================================================
+                # 🌟 [신규] 10대 상승 및 바닥 탈출 다중 캔들 패턴 알고리즘 (순수 파이썬 구현)
+                # =========================================================================
+                if len(closes) >= 60:
+                    # 1. 국소 고점(Peaks)과 저점(Troughs)을 5일 윈도우 기준으로 수학적 탐색
+                    def find_pivots(prices, window=5):
+                        peaks, troughs = [], []
+                        for i in range(window, len(prices) - window):
+                            if all(prices[i] >= prices[i-j] for j in range(1, window+1)) and all(prices[i] >= prices[i+j] for j in range(1, window+1)):
+                                peaks.append((i, prices[i]))
+                            if all(prices[i] <= prices[i-j] for j in range(1, window+1)) and all(prices[i] <= prices[i+j] for j in range(1, window+1)):
+                                troughs.append((i, prices[i]))
+                        return peaks, troughs
+
+                    peaks, troughs = find_pivots(closes, 5)
+                    
+                    if len(troughs) >= 3:
+                        t1, t2, t3 = troughs[-3][1], troughs[-2][1], troughs[-1][1]
+                        # ① 역헤드앤숄더: 가운데 저점이 가장 깊고 양쪽 저점은 비슷하게 형성될 때
+                        if t2 < t1 and t2 < t3 and abs(t1 - t3) / t1 < 0.05:
+                            pattern_str += "역헤드앤숄더 "
+                        # ⑥ 삼중 바닥: 3개의 저점이 거의 같은 가격대에서 강력하게 지지 반등할 때
+                        if abs(t1 - t2)/t1 < 0.03 and abs(t2 - t3)/t2 < 0.03:
+                            pattern_str += "삼중 바닥 "
+
+                    if len(peaks) >= 2 and len(troughs) >= 2:
+                        p1, p2 = peaks[-2][1], peaks[-1][1]
+                        tr1, tr2 = troughs[-2][1], troughs[-1][1]
+                        # ③ 상승 삼각수렴: 고점은 일정하게 막히나 저점이 계속 높아지며 수렴 돌파
+                        if abs(p1 - p2)/p1 < 0.03 and tr2 > tr1 * 1.02 and c1 > p2 * 0.98:
+                            pattern_str += "상승 삼각수렴 "
+                        # ⑤ 하락 쐐기형: 고점과 저점이 낮아지지만 하락폭이 점차 둔화되며 쐐기형 수렴 후 반등
+                        if p2 < p1 and tr2 < tr1 and (p1 - p2) > (tr1 - tr2) and c1 > p2:
+                            pattern_str += "하락 쐐기형 "
+                        # ⑨ 상승 박스권 돌파: 일정한 밴드 내에서 횡보 후 최근 고점을 강력 돌파
+                        if abs(p1 - p2)/p1 < 0.04 and abs(tr1 - tr2)/tr1 < 0.04 and c1 > p2 * 1.01:
+                            pattern_str += "상승 박스권 "
+
+                    # ② 컵앤핸들: 60일간의 둥근 U자형 컵을 만든 후 직전 고점 부근에서 짧은 조정(손잡이) 돌파
+                    if len(peaks) >= 3 and len(troughs) >= 2:
+                        highest_60 = max(closes[-60:])
+                        if c1 > highest_60 * 0.95 and lows[-5] < highest_60 * 0.90:
+                            pattern_str += "컵앤핸들 "
+
+                    # ⑦ 원형 바닥: 장기간 완만한 U자를 그리며 매물을 소화하고 서서히 고개를 들 때
+                    min_60 = min(closes[-60:])
+                    min_60_idx = closes[-60:].index(min_60)
+                    if 15 < min_60_idx < 45 and c1 > min_60 * 1.08:
+                        pattern_str += "원형 바닥 "
+
+                    # ④ 불 플래그 & ⑧ 불 페넌트: 단기 깃대(급등) 생성 후 짧은 횡보/조정 구간
+                    if len(closes) >= 20:
+                        past_price = closes[-20]
+                        pole_top = max(closes[-20:-5])
+                        if pole_top > past_price * 1.15: # 20일 내 15% 이상의 깃대(수직 상승) 확인
+                            if highs[-1] < pole_top * 1.05 and lows[-1] > pole_top * 0.85:
+                                if abs(highs[-1] - highs[-5]) < pole_top * 0.02: 
+                                    pattern_str += "불 플래그 "
+                                elif highs[-1] < highs[-5] and lows[-1] > lows[-5]: 
+                                    pattern_str += "불 페넌트 "
+
+                    # ⑩ V자형 반등: 15일 이내 급락 후 단기 급반등 (낙폭 절반 이상 회복)
+                    recent_15 = closes[-15:]
+                    recent_min_idx = recent_15.index(min(recent_15))
+                    if 2 < recent_min_idx < 12: 
+                        fall_rate = (recent_15[0] - recent_15[recent_min_idx]) / recent_15[0]
+                        rise_rate = (c1 - recent_15[recent_min_idx]) / recent_15[recent_min_idx]
+                        if fall_rate > 0.10 and rise_rate > 0.07: # 10% 이상 하락 후 7% 이상 V자형 반등
+                            pattern_str += "V자형 반등 "
+                # =========================================================================
 
                 if pattern_str.strip():
                     stock_info["chartPattern"] = pattern_str.strip()
