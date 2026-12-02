@@ -843,7 +843,12 @@ def fetch_stock_data(name, ticker):
                 p_rate = str(prev.get("foreignerHoldRatio", ""))
                 if p_rate:
                     stock_info["prevForeignRate"] = p_rate
-                    
+
+                # 🌟 여기에 전일 거래량(prevVolume) 추출 로직 추가
+                p_vol = str(prev.get("accumulatedTradingVolume", "")).replace(",", "").replace("+", "")
+                if p_vol and p_vol.isdigit():
+                    stock_info["prevVolume"] = int(p_vol)
+                
                 # 3. 외국인 연속 순매수 일수 계산
                 consecutive = 0
                 for row in items:
