@@ -171,8 +171,8 @@ def fetch_free_float_from_wisereport(session, ticker):
         return None, None, f"REQUEST_ERROR: {last_error.__class__.__name__}", None
     return None, None, "LABEL_NOT_FOUND", None
 
-# ================= AI 10대 패턴 자동 작도 차트 생성기 (병렬 충돌 완벽 차단 버전) ================= #
-def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, pattern_str):
+# ================= AI 10대 패턴 자동 작도 차트 생성기 (고시인성 단일 대표 패턴 버전) ================= #
+def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, primary_pattern):
     os.makedirs("charts", exist_ok=True)
     save_path = f"charts/{ticker}.png"
     
@@ -180,7 +180,6 @@ def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, p
     c_arr, o_arr, h_arr, l_arr = closes[-n:], opens[-n:], highs[-n:], lows[-n:]
     offset = len(closes) - n
 
-    # 🌟 핵심 해결책: plt.subplots() 대신 독립된 Figure 객체 생성 (스레드 충돌 100% 방지)
     fig = Figure(figsize=(10, 5), dpi=130)
     canvas = FigureCanvasAgg(fig)
     ax = fig.add_subplot(111)
@@ -188,72 +187,115 @@ def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, p
     fig.patch.set_facecolor('#ffffff')
     ax.set_facecolor('#ffffff')
 
-    # 1. 한국형 캔들 차트 (상승: 빨강, 하락: 파랑)
+    # 1. 한국형 캔들 차트 (양봉: 빨강, 음봉: 파랑)
     price_range = max(h_arr) - min(l_arr)
     min_body = price_range * 0.008 if price_range > 0 else 1
 
     for i in range(n):
         color = '#ef4444' if c_arr[i] >= o_arr[i] else '#2563eb'
-        ax.plot([i, i], [l_arr[i], h_arr[i]], color=color, linewidth=1.5, zorder=3)
+        ax.plot([i, i], [l_arr[i], h_arr[i]], color=color, linewidth=1.4, zorder=3)
         bottom = min(o_arr[i], c_arr[i])
         height = max(abs(c_arr[i] - o_arr[i]), min_body)
-        ax.bar(i, height, bottom=bottom, width=0.65, color=color, edgecolor=color, zorder=4)
+        ax.bar(i, height, bottom=bottom, width=0.62, color=color, edgecolor=color, zorder=4)
 
     # 2. 이평선 (20일선, 60일선)
     if len(closes) >= 20:
         ma20_list = [sum(closes[len(closes)-n+i-19 : len(closes)-n+i+1])/20 for i in range(n)]
-        ax.plot(range(n), ma20_list, color='#f59e0b', linewidth=1.6, alpha=0.9, zorder=2)
+        ax.plot(range(n), ma20_list, color='#f59e0b', linewidth=1.3, alpha=0.75, label='MA20', zorder=2)
     if len(closes) >= 60:
         ma60_list = [sum(closes[len(closes)-n+i-59 : len(closes)-n+i+1])/60 for i in range(n)]
-        ax.plot(range(n), ma60_list, color='#10b981', linewidth=1.6, alpha=0.9, zorder=2)
+        ax.plot(range(n), ma60_list, color='#10b981', linewidth=1.3, alpha=0.75, label='MA60', zorder=2)
 
     local_peaks = [(idx - offset, val) for idx, val in peaks if idx >= offset]
     local_troughs = [(idx - offset, val) for idx, val in troughs if idx >= offset]
 
-    # 3. 패턴 추세선 작도
-    if ("역헤드앤숄더" in pattern_str or "삼중 바닥" in pattern_str) and len(local_troughs) >= 3:
-        t_pts = local_troughs[-3:]
-        ax.plot([p[0] for p in t_pts], [p[1] for p in t_pts], color='#dc2626', linestyle='--', linewidth=2.8, marker='o', markersize=8, zorder=6)
-        if len(local_peaks) >= 2:
-            p_pts = local_peaks[-2:]
-            ax.plot([p_pts[0][0], n-1], [p_pts[0][1], p_pts[1][1]], color='#7c3aed', linewidth=2.5, zorder=6)
+    # 패턴명 영문 매핑 (서버 폰트 깨짐 방지용 라벨)
+    eng_labels = {
+        "역헤드앤숄더": "Inverse Head & Shoulders",
+        "삼중 바닥": "Triple Bottom",
+        "컵앤핸들": "Cup & Handle",
+        "원형 바닥": "Rounding Bottom",
+        "상승 삼각수렴": "Ascending Triangle",
+        "상승 박스권": "Box Range Breakout",
+        "하락 쐐기형": "Falling Wedge",
+        "불 플래그": "Bull Flag",
+        "불 페넌트": "Bull Pennant",
+        "V자형 반등": "V-Shape Rebound"
+    }
+    chart_title = eng_labels.get(primary_pattern, "AI Pattern")
 
-    if any(k in pattern_str for k in ["상승 삼각수렴", "하락 쐐기형", "상승 박스권"]) and len(local_peaks) >= 2 and len(local_troughs) >= 2:
+    # 3. 대표 패턴 1개만 정밀 작도
+    if primary_pattern in ["역헤드앤숄더", "삼중 바닥"] and len(local_troughs) >= 3:
+        t_pts = local_troughs[-3:]
+        ax.plot([p[0] for p in t_pts], [p[1] for p in t_pts], color='#2563eb', linestyle='--', linewidth=2.5, marker='o', markersize=7, label='Bottom Support', zorder=6)
+        if len(local_peaks) >= 2:
+            neck_y = max(local_peaks[-2][1], local_peaks[-1][1])
+            start_x = local_peaks[-2][0]
+            ax.plot([start_x, n-1], [neck_y, neck_y], color='#dc2626', linewidth=2.6, label='Neckline (Breakout)', zorder=6)
+
+    elif primary_pattern in ["상승 삼각수렴", "상승 박스권"] and len(local_peaks) >= 2 and len(local_troughs) >= 2:
+        p1, p2 = local_peaks[-2], local_peaks[-1]
+        tr1, tr2 = local_troughs[-2], local_troughs[-1]
+        res_y = max(p1[1], p2[1])
+        # 수평 저항선 작도
+        ax.plot([p1[0], n-1], [res_y, res_y], color='#dc2626', linewidth=2.6, label='Resistance Line', zorder=6)
+        # 하단 지지 추세선 작도
+        slope_tr = (tr2[1] - tr1[1]) / max(1, (tr2[0] - tr1[0]))
+        end_tr_y = tr2[1] + slope_tr * ((n - 1) - tr2[0])
+        ax.plot([tr1[0], n-1], [tr1[1], end_tr_y], color='#2563eb', linewidth=2.5, label='Support Trend', zorder=6)
+
+    elif primary_pattern == "하락 쐐기형" and len(local_peaks) >= 2 and len(local_troughs) >= 2:
         p1, p2 = local_peaks[-2], local_peaks[-1]
         tr1, tr2 = local_troughs[-2], local_troughs[-1]
         slope_p = (p2[1] - p1[1]) / max(1, (p2[0] - p1[0]))
         end_p_y = p2[1] + slope_p * ((n - 1) - p2[0])
-        ax.plot([p1[0], n-1], [p1[1], end_p_y], color='#dc2626', linewidth=2.8, zorder=6)
+        ax.plot([p1[0], n-1], [p1[1], end_p_y], color='#dc2626', linewidth=2.6, label='Upper Wedge', zorder=6)
         
         slope_tr = (tr2[1] - tr1[1]) / max(1, (tr2[0] - tr1[0]))
         end_tr_y = tr2[1] + slope_tr * ((n - 1) - tr2[0])
-        ax.plot([tr1[0], n-1], [tr1[1], end_tr_y], color='#2563eb', linewidth=2.8, zorder=6)
+        ax.plot([tr1[0], n-1], [tr1[1], end_tr_y], color='#2563eb', linewidth=2.5, label='Lower Wedge', zorder=6)
 
-    if ("컵앤핸들" in pattern_str or "원형 바닥" in pattern_str):
+    elif primary_pattern in ["컵앤핸들", "원형 바닥"]:
         min_val = min(c_arr)
         min_idx = c_arr.index(min_val)
-        u_x = [0, min_idx, n-6 if "컵앤핸들" in pattern_str else n-1]
-        u_y = [c_arr[0], min_val, c_arr[-6] if "컵앤핸들" in pattern_str else c_arr[-1]]
-        ax.plot(u_x, u_y, color='#9333ea', linewidth=3.0, linestyle='--', marker='o', markersize=7, zorder=6)
-        if "컵앤핸들" in pattern_str:
-            ax.axvspan(n-6, n-1, color='#fde047', alpha=0.45, zorder=1)
+        end_cup_idx = n - 6 if primary_pattern == "컵앤핸들" else n - 1
+        u_x = [0, min_idx, end_cup_idx]
+        u_y = [c_arr[0], min_val, c_arr[end_cup_idx]]
+        ax.plot(u_x, u_y, color='#7c3aed', linewidth=2.6, linestyle='--', marker='o', markersize=6, label='U-Base Curve', zorder=6)
+        res_y = max(c_arr[0], c_arr[end_cup_idx])
+        ax.plot([0, n-1], [res_y, res_y], color='#dc2626', linewidth=2.2, linestyle='-', label='Breakout Rim', zorder=6)
 
-    if ("불 플래그" in pattern_str or "불 페넌트" in pattern_str):
-        ax.plot([n-20, n-6], [c_arr[-20], max(c_arr[-20:-5])], color='#e11d48', linewidth=3.5, marker='^', markersize=8, zorder=6)
-        ax.axvspan(n-6, n-1, color='#bae6fd', alpha=0.5, zorder=1)
+    elif primary_pattern in ["불 플래그", "불 페넌트"]:
+        pole_start_idx = n - 18
+        pole_top_idx = n - 6
+        pole_top_val = max(c_arr[-15:-4])
+        # 깃대(상승 추세)
+        ax.plot([pole_start_idx, pole_top_idx], [min(c_arr[-20:-10]), pole_top_val], color='#dc2626', linewidth=3.2, label='Flagpole', zorder=6)
+        # 깃발 상/하단 채널선 (거대한 박스 대신 깔끔한 채널선으로 작도)
+        ax.plot([pole_top_idx, n-1], [max(h_arr[-6:]), max(h_arr[-3:])], color='#2563eb', linewidth=2.2, linestyle='--', label='Flag Channel', zorder=6)
+        ax.plot([pole_top_idx, n-1], [min(l_arr[-6:]), min(l_arr[-3:])], color='#2563eb', linewidth=2.2, linestyle='--', zorder=6)
 
-    if "V자형 반등" in pattern_str:
+    elif primary_pattern == "V자형 반등":
         rec_15 = c_arr[-15:]
         m_v = min(rec_15)
         m_i = (n - 15) + rec_15.index(m_v)
-        ax.plot([n-15, m_i, n-1], [c_arr[-15], m_v, c_arr[-1]], color='#e11d48', linewidth=3.2, marker='o', markersize=7, zorder=6)
+        ax.plot([n-15, m_i, n-1], [c_arr[-15], m_v, c_arr[-1]], color='#dc2626', linewidth=2.8, marker='o', markersize=7, label='V-Rebound Path', zorder=6)
 
-    ax.grid(True, linestyle='--', alpha=0.4, color='#94a3b8')
-    ax.set_xlim(-1, n + 1)
+    # 현재 종가 위치 강조 포인트
+    ax.scatter([n-1], [c_arr[-1]], color='#dc2626', s=65, zorder=7)
+
+    ax.grid(True, linestyle=':', alpha=0.45, color='#cbd5e1')
+    ax.set_xlim(-1, n + 2)
     ax.yaxis.tick_right()
-    ax.tick_params(axis='both', labelsize=10, colors='#334155')
+    ax.tick_params(axis='both', labelsize=9.5, colors='#334155')
     ax.spines['top'].set_visible(False)
     ax.spines['left'].set_visible(False)
+
+    # 좌측 상단 패턴 제목 & 범례 표시
+    ax.text(0.02, 0.93, f"[{ticker}] {chart_title}", transform=ax.transAxes,
+            fontsize=11, fontweight='bold', color='#be123c',
+            bbox=dict(boxstyle='round,pad=0.3', facecolor='#fff1f2', edgecolor='#fecdd3'))
+    ax.legend(loc='lower left', fontsize=8.5, framealpha=0.9)
 
     fig.tight_layout()
     canvas.print_png(save_path)
@@ -404,18 +446,19 @@ def fetch_stock_data(name, ticker):
                     elif upper_shadow1 >= body1 * 2.0 and lower_shadow1 <= body1 * 0.5:
                         pattern_str += "역망치형(양봉) " if c1 > o1 else "유성형(음봉) "
                 # =========================================================================
-                # 🌟 [초강력 튜닝] 알고리즘 논리 오류 수정 및 실전 패턴 100% 포착 버전
+                # 🌟 [정밀 타이트 튜닝] 10대 상승 패턴 엄선 + 중복 제거 알고리즘
                 # =========================================================================
-                if len(closes) >= 60 and len(volumes) >= 20:
+                if len(closes) >= 60 and len(volumes) >= 22:
                     try:
-                        # 0. 공통 변수
-                        avg_vol_20 = sum(volumes[-21:-1]) / 20 if sum(volumes[-21:-1]) > 0 else 1
-                        vol_ratio = volumes[-1] / avg_vol_20
+                        # 0. 공통 검증 변수 (최근 2거래일 최대 거래량 & 윗꼬리 억제 양봉)
+                        avg_vol_20 = sum(volumes[-22:-2]) / 20 if sum(volumes[-22:-2]) > 0 else 1
+                        recent_vol = max(volumes[-2:])
+                        vol_ratio = recent_vol / avg_vol_20
                         
                         body1 = abs(c1 - o1)
                         upper_shadow1 = h1 - max(o1, c1)
-                        # 캔들 조건: 음봉이더라도 전일 종가보다 높거나, 윗꼬리가 너무 길지 않으면 통과
-                        is_valid_candle = (upper_shadow1 <= max(body1, c1 * 0.02) * 2.5) or (c1 >= closes[-2])
+                        # 종가가 양봉이거나 전일 대비 상승이며, 피뢰침(윗꼬리가 몸통의 1.3배 초과)이 아닌 캔들
+                        is_valid_candle = ((c1 >= o1) or (c1 >= closes[-2])) and (upper_shadow1 <= max(body1, c1 * 0.01) * 1.3)
                         
                         ma5_val = sum(closes[-5:]) / 5
                         ma20_val = sum(closes[-20:]) / 20
@@ -424,8 +467,7 @@ def fetch_stock_data(name, ticker):
                         span_b = (max(highs[-52:]) + min(lows[-52:])) / 2
                         cloud_top = max(span_a, span_b)
 
-                        # 1. 완벽하게 개선된 피봇(고점/저점) 탐색 알고리즘
-                        # (중복 피봇 제거 및 독립된 산/골짜기만 정확히 추출)
+                        # 1. 독립 피봇(고점/저점) 탐색
                         def find_pivots(prices, window=3):
                             pks, trs = [], []
                             for i in range(window, len(prices) - window):
@@ -433,123 +475,109 @@ def fetch_stock_data(name, ticker):
                                 for j in range(1, window + 1):
                                     if prices[i] < prices[i-j] or prices[i] < prices[i+j]: is_pk = False
                                     if prices[i] > prices[i-j] or prices[i] > prices[i+j]: is_tr = False
-                                
                                 if is_pk:
                                     if not pks or (i - pks[-1][0] >= window): pks.append((i, prices[i]))
                                     elif prices[i] > pks[-1][1]: pks[-1] = (i, prices[i])
-                                
                                 if is_tr:
                                     if not trs or (i - trs[-1][0] >= window): trs.append((i, prices[i]))
                                     elif prices[i] < trs[-1][1]: trs[-1] = (i, prices[i])
                             return pks, trs
 
                         peaks, troughs = find_pivots(closes, 3)
-                        
-                        # 🌟 핵심 버그 수정: 150일 전체가 아닌 "최근 60일" 내의 고점/저점만 필터링해서 패턴 분석
                         offset_60 = len(closes) - 60
-                        rp = [p for p in peaks if p[0] >= offset_60]  # recent_peaks
-                        rt = [t for t in troughs if t[0] >= offset_60] # recent_troughs
-                        
-                        # ① 역헤드앤숄더 & ⑥ 삼중 바닥
+                        rp = [p for p in peaks if p[0] >= offset_60]
+                        rt = [t for t in troughs if t[0] >= offset_60]
+
+                        # [그룹 A: 중기 바닥·추세 전환 패턴 (우선순위 순 1개만 채택)]
+                        macro_pattern = ""
                         if len(rt) >= 3 and len(rp) >= 2:
-                            t1_idx, t1 = rt[-3]
-                            t2_idx, t2 = rt[-2]
-                            t3_idx, t3 = rt[-1]
+                            t1, t2, t3 = rt[-3][1], rt[-2][1], rt[-1][1]
                             neckline = max(rp[-2][1], rp[-1][1])
-                            
-                            # 역헤드앤숄더 (편차 15%까지 허용)
-                            if t2 < t1 and t2 < t3 and abs(t1 - t3) / t1 < 0.15:
-                                if c1 >= neckline * 0.90 and is_valid_candle:
-                                    pattern_str += "역헤드앤숄더 "
-                                    
-                            # 삼중 바닥 (편차 8% 이내)
-                            if abs(t1 - t2)/t1 < 0.08 and abs(t2 - t3)/t2 < 0.08 and t3 >= min(t1, t2) * 0.92:
-                                if c1 >= neckline * 0.90 and is_valid_candle:
-                                    pattern_str += "삼중 바닥 "
+                            # ① 역헤드앤숄더 (양어깨 오차 5% 이내, 넥라인 -1.5% ~ +7% 돌파 구간)
+                            if t2 < t1 and t2 < t3 and abs(t1 - t3) / t1 < 0.05:
+                                if neckline * 0.985 <= c1 <= neckline * 1.07 and is_valid_candle and vol_ratio >= 1.2:
+                                    macro_pattern = "역헤드앤숄더"
+                            # ⑥ 삼중 바닥 (3저점 오차 3.5% 이내)
+                            elif abs(t1 - t2)/t1 < 0.035 and abs(t2 - t3)/t2 < 0.035 and t3 >= min(t1, t2) * 0.98:
+                                if neckline * 0.985 <= c1 <= neckline * 1.07 and is_valid_candle and vol_ratio >= 1.15:
+                                    macro_pattern = "삼중 바닥"
 
-                        if len(rp) >= 2 and len(rt) >= 2:
-                            p1_idx, p1 = rp[-2]
-                            p2_idx, p2 = rp[-1]
-                            tr1_idx, tr1 = rt[-2]
-                            tr2_idx, tr2 = rt[-1]
-                            
-                            # ③ 상승 삼각수렴
-                            if abs(p1 - p2)/p1 < 0.08 and tr2 > tr1 * 1.005:
-                                if c1 >= p2 * 0.92 and is_valid_candle:
-                                    pattern_str += "상승 삼각수렴 "
-                                    
-                            # ⑤ 하락 쐐기형
-                            if p2 < p1 and tr2 < tr1 and (p1 - p2) > (tr1 - tr2):
-                                if c1 >= p2 * 0.92 and is_valid_candle:
-                                    pattern_str += "하락 쐐기형 "
-                                    
-                            # ⑨ 상승 박스권 돌파
-                            if abs(p1 - p2)/p1 < 0.08 and abs(tr1 - tr2)/tr1 < 0.08:
-                                box_top = max(p1, p2)
-                                if c1 >= box_top * 0.92 and is_valid_candle:
-                                    pattern_str += "상승 박스권 "
-
-                        # ② 컵앤핸들: 컵 깊이 5% 이상, 핸들 조정 65% 미만
-                        if len(rp) >= 2 and len(rt) >= 2:
+                        if not macro_pattern and len(rp) >= 2 and len(rt) >= 2:
                             cup_left_high = max(closes[-60:-15])
-                            cup_bottom = min(closes[-45:-5])
+                            cup_bottom = min(closes[-45:-6])
                             cup_depth = cup_left_high - cup_bottom
                             handle_low = min(lows[-6:])
                             handle_drop = cup_left_high - handle_low
-                            
-                            if cup_depth > cup_left_high * 0.05 and handle_drop < (cup_depth * 0.65):
-                                if c1 >= cup_left_high * 0.90 and is_valid_candle:
-                                    pattern_str += "컵앤핸들 "
+                            # ② 컵앤핸들 (컵 깊이 8% 이상, 핸들 조정 45% 미만)
+                            if cup_depth >= cup_left_high * 0.08 and 0 < handle_drop <= (cup_depth * 0.45):
+                                if cup_left_high * 0.98 <= c1 <= cup_left_high * 1.06 and is_valid_candle and vol_ratio >= 1.15:
+                                    macro_pattern = "컵앤핸들"
 
-                        # ⑦ 원형 바닥
-                        min_60 = min(closes[-60:])
-                        min_60_idx = closes[-60:].index(min_60)
-                        neckline_round = max(closes[-60:-40])
-                        if 5 < min_60_idx < 55 and c1 >= neckline_round * 0.90:
-                            if is_valid_candle:
-                                pattern_str += "원형 바닥 "
+                        if not macro_pattern:
+                            min_60 = min(closes[-60:])
+                            min_60_idx = closes[-60:].index(min_60)
+                            neckline_round = max(closes[-60:-42])
+                            # ⑦ 원형 바닥 (중반 바닥 후 20일선 위 넥라인 돌파)
+                            if 15 <= min_60_idx <= 45 and neckline_round * 0.985 <= c1 <= neckline_round * 1.06:
+                                if c1 > ma20_val and is_valid_candle and vol_ratio >= 1.15:
+                                    macro_pattern = "원형 바닥"
 
-                        # ④ 불 플래그 & ⑧ 불 페넌트: 급등 7% 이상
-                        if len(closes) >= 20:
+                        # [그룹 B: 단기 수렴·돌파·급반등 패턴 (우선순위 순 1개만 채택)]
+                        micro_pattern = ""
+                        if len(rp) >= 2 and len(rt) >= 2:
+                            p1, p2 = rp[-2][1], rp[-1][1]
+                            tr1, tr2 = rt[-2][1], rt[-1][1]
+                            box_top = max(p1, p2)
+                            # ③ 상승 삼각수렴 (고점 수평 오차 2.5% 이내 + 저점 뚜렷한 상승)
+                            if abs(p1 - p2)/p1 < 0.025 and tr2 > tr1 * 1.015:
+                                if box_top * 0.985 <= c1 <= box_top * 1.06 and is_valid_candle and vol_ratio >= 1.15:
+                                    micro_pattern = "상승 삼각수렴"
+                            # ⑨ 상승 박스권 (상단 오차 2.5%, 하단 오차 3% 이내)
+                            elif abs(p1 - p2)/p1 < 0.025 and abs(tr1 - tr2)/tr1 < 0.03:
+                                if box_top * 0.99 <= c1 <= box_top * 1.06 and is_valid_candle and vol_ratio >= 1.2:
+                                    micro_pattern = "상승 박스권"
+                            # ⑤ 하락 쐐기형 (고점·저점 모두 하락하되 수렴 후 상단 돌파)
+                            elif p2 < p1 * 0.985 and tr2 < tr1 * 0.99 and (p1 - p2) > (tr1 - tr2) * 1.1:
+                                if p2 * 0.99 <= c1 <= p2 * 1.06 and is_valid_candle and vol_ratio >= 1.1:
+                                    micro_pattern = "하락 쐐기형"
+
+                        if not micro_pattern and len(closes) >= 20:
                             pole_start = min(closes[-20:-10])
-                            pole_top = max(closes[-15:-3])
+                            pole_top = max(closes[-15:-4])
                             pole_height = pole_top - pole_start
                             flag_low = min(lows[-5:])
-                            
-                            if pole_height > pole_start * 0.07 and (pole_top - flag_low) < (pole_height * 0.65):
-                                if c1 >= pole_top * 0.90 and is_valid_candle:
-                                    if abs(highs[-2] - highs[-5]) < pole_top * 0.03:
-                                        pattern_str += "불 페넌트 "
+                            # ④ 불 플래그 & ⑧ 불 페넌트 (12%↑ 급등 후 조정이 45% 미만)
+                            if pole_height >= pole_start * 0.12 and 0 < (pole_top - flag_low) <= (pole_height * 0.45):
+                                if pole_top * 0.98 <= c1 <= pole_top * 1.06 and is_valid_candle:
+                                    if highs[-2] <= highs[-5] * 1.015 and lows[-2] >= lows[-5] * 0.985:
+                                        micro_pattern = "불 페넌트"
                                     else:
-                                        pattern_str += "불 플래그 "
+                                        micro_pattern = "불 플래그"
 
-                        # ⑩ V자형 반등: 15일 내 5%↑ 급락 후 3%↑ 반등
-                        recent_15 = closes[-15:]
-                        recent_min_idx = recent_15.index(min(recent_15))
-                        if 1 < recent_min_idx < 14:
-                            max_15_before_min = max(recent_15[:recent_min_idx]) if recent_min_idx > 0 else recent_15[0]
-                            fall_rate = (max_15_before_min - recent_15[recent_min_idx]) / max_15_before_min
-                            rise_rate = (c1 - recent_15[recent_min_idx]) / recent_15[recent_min_idx]
-                            
-                            if fall_rate > 0.05 and rise_rate > 0.03:
-                                if c1 > ma5_val and is_valid_candle:
-                                    pattern_str += "V자형 반등 "
+                        if not micro_pattern:
+                            recent_15 = closes[-15:]
+                            recent_min_idx = recent_15.index(min(recent_15))
+                            # ⑩ V자형 반등 (9%↑ 급락 후 7%↑ 급반등 + 5·20일선 동시 돌파)
+                            if 2 <= recent_min_idx <= 12:
+                                max_before = max(recent_15[:recent_min_idx])
+                                fall_rate = (max_before - recent_15[recent_min_idx]) / max_before
+                                rise_rate = (c1 - recent_15[recent_min_idx]) / recent_15[recent_min_idx]
+                                if fall_rate >= 0.09 and rise_rate >= 0.07:
+                                    if c1 > ma5_val and c1 > ma20_val and is_valid_candle and vol_ratio >= 1.2:
+                                        micro_pattern = "V자형 반등"
 
-                        if pattern_str.strip() and c1 > cloud_top:
-                            pattern_str += "구름대돌파 "
+                        # 최종 선별 결과 조합 (최대 2개 패턴 + 구름대돌파)
+                        selected = [p for p in [macro_pattern, micro_pattern] if p]
+                        if selected:
+                            final_pattern = " ".join(selected)
+                            if c1 > cloud_top:
+                                final_pattern += " 구름대돌파"
                             
-                        # 👇👇👇 [치명적 누락 해결: 찾아낸 패턴을 JSON에 저장하고 차트를 그리는 핵심 로직] 👇👇👇
-                        if pattern_str.strip():
-                            stock_info["chartPattern"] = pattern_str.strip()
-                            
-                            target_10 = ["역헤드앤숄더", "컵앤핸들", "상승 삼각수렴", "불 플래그", "하락 쐐기형",
-                                         "삼중 바닥", "원형 바닥", "불 페넌트", "상승 박스권", "V자형 반등"]
-                            if any(p in pattern_str for p in target_10):
-                                stock_info["hasPatternChart"] = True
-                                # 봇이 직접 차트 이미지를 생성하여 charts 폴더에 저장
-                                generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, pattern_str)
-                        # 👆👆👆 ---------------------------------------------------------------------- 👆👆👆
-                            
+                            stock_info["chartPattern"] = final_pattern
+                            stock_info["hasPatternChart"] = True
+                            # 차트 작도는 가장 우선순위가 높은 대표 패턴 1개(selected[0])만 깔끔하게 그립니다.
+                            generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, selected[0])
+
                     except Exception as loop_e:
                         print(f"[{ticker}] 패턴 연산 에러: {loop_e}")
                 # =========================================================================
