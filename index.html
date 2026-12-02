@@ -1783,6 +1783,7 @@
                     <option value="turnover_asc" ${currentSort==='turnover_asc'?'selected':''}>❄️ 회전율 하위순</option>
                     <option value="foreign_desc" ${currentSort==='foreign_desc'?'selected':''}>💰 외인증감 상위순</option>
                     <option value="foreign_asc" ${currentSort==='foreign_asc'?'selected':''}>💸 외인증감 하위순</option>
+                    <option value="filter_foreign_5days" ${currentSort==='filter_foreign_5days'?'selected':''}>🔥 외인 5일 연속매수</option>
                 </select>`;
 
                 filterContainer.innerHTML = filterHtml;
@@ -1839,11 +1840,21 @@
 
                 const fData = getAccurateForeignData(item.ticker);
                 item._foreignChange = fData.change || 0;
+                let fIncDays = 0;
+                if (globalQuantData && globalQuantData[item.ticker] && globalQuantData[item.ticker].foreignIncDays) {
+                    fIncDays = parseInt(globalQuantData[item.ticker].foreignIncDays) || 0;
+                }
+                item._foreignIncDays = fIncDays;
             });
 
             // 🌟 4. 드롭다운 선택값(sortMode)에 따라 배열 랭킹 정렬 실행
             const sortMode = document.getElementById('watchSortSelect') ? document.getElementById('watchSortSelect').value : 'sector';
-            
+
+            // 👇 이 3줄을 새로 추가하세요 (5일 이상 연속 매수한 종목만 남기기) 👇
+            if (sortMode === 'filter_foreign_5days') {
+                filteredWatchlist = filteredWatchlist.filter(item => item._foreignIncDays >= 5);
+            }
+
             filteredWatchlist.sort((a, b) => {
                 if (sortMode === 'change_desc') return b._changeRate - a._changeRate;
                 if (sortMode === 'change_asc') return a._changeRate - b._changeRate;
@@ -1852,6 +1863,9 @@
                 if (sortMode === 'foreign_desc') return b._foreignChange - a._foreignChange;
                 if (sortMode === 'foreign_asc') return a._foreignChange - b._foreignChange;
                 
+                // 👇 이 1줄을 새로 추가하세요 (연속 매수 일수가 높은 순서대로 정렬) 👇
+                if (sortMode === 'filter_foreign_5days') return b._foreignIncDays - a._foreignIncDays;
+
                 if (a._sector !== b._sector) return a._sector.localeCompare(b._sector, 'ko');
                 return a.corpName.localeCompare(b.corpName, 'ko');
             });
