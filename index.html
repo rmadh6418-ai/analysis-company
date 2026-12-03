@@ -29,6 +29,24 @@
         .sync-dot { display: inline-block; width: 8px; height: 8px; background-color: #3b82f6; border-radius: 50%; margin-right: 5px; animation: pulse 1.5s infinite; }
         @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.4; } 100% { opacity: 1; } }
         
+        /* 🔥 AI 패턴 툴팁 전용 CSS */
+        .ai-tooltip-container { position: relative; display: inline-block; cursor: help; }
+        .ai-tooltip-box {
+            visibility: hidden; opacity: 0; transition: opacity 0.2s;
+            position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%);
+            margin-bottom: 6px; z-index: 99999;
+            background-color: #1e293b; color: white; padding: 5px 10px; 
+            border-radius: 6px; font-size: 11px; font-weight: bold; white-space: nowrap; 
+            box-shadow: 0 10px 15px -3px rgba(0,0,0,0.3);
+        }
+        .ai-tooltip-box::after {
+            content: ""; position: absolute; top: 100%; left: 50%; margin-left: -5px;
+            border-width: 5px; border-style: solid; border-color: #1e293b transparent transparent transparent;
+        }
+        .ai-tooltip-container:hover .ai-tooltip-box { visibility: visible; opacity: 1; }
+
+        /* 챗봇 스크롤바 커스텀 */
+        
         /* 챗봇 스크롤바 커스텀 */
         #chatMessages::-webkit-scrollbar { width: 4px; }
         #chatMessages::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 2px; }
@@ -2169,18 +2187,10 @@
                         <!-- 🌟 2. 뱃지들은 폰트 크기를 살짝 줄이고 아래쪽에 태그처럼 정렬 -->
                         <div class="flex flex-wrap gap-1">
                             ${(item._upwardSignals && item._upwardSignals.length > 0) 
-                                ? item._upwardSignals.map((sig, idx) => `
-                                    <div class="relative inline-block" 
-                                         onmouseenter="document.getElementById('tooltip_${item.ticker}_${idx}').classList.remove('hidden')" 
-                                         onmouseleave="document.getElementById('tooltip_${item.ticker}_${idx}').classList.add('hidden')">
-                                        <span class="text-[9px] font-bold px-1.5 py-0.5 rounded border ${sig.cls} whitespace-nowrap cursor-help">${sig.text}</span>
-                                        <div id="tooltip_${item.ticker}_${idx}" class="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-1 hidden z-[100]">
-                                            <div class="bg-slate-800 text-white text-[10px] px-2 py-1 rounded whitespace-nowrap shadow-lg">
-                                                ${getPatternTooltip(sig.text)}
-                                            </div>
-                                            <!-- 말풍선 꼬리 -->
-                                            <div class="w-2 h-2 bg-slate-800 rotate-45 absolute -bottom-1 left-1/2 transform -translate-x-1/2"></div>
-                                        </div>
+                                ? item._upwardSignals.map(sig => `
+                                    <div class="ai-tooltip-container">
+                                        <span class="text-[9px] font-bold px-1.5 py-0.5 rounded border ${sig.cls} whitespace-nowrap">${sig.text}</span>
+                                        <div class="ai-tooltip-box">${getPatternTooltip(sig.text)}</div>
                                     </div>
                                 `).join('') 
                                 : `<span class="text-[9px] text-slate-400 px-1">특이 패턴 없음</span>`}
@@ -2799,9 +2809,12 @@
 
                     if (patterns.length === 0) patterns.push({ text: "⚖️특이 패턴 없음", color: "bg-slate-100 text-slate-600 border-slate-200" });
 
-                    patternContainer.innerHTML = patterns.map(pt => 
-                        `<span class="text-[11px] font-extrabold px-2 py-0.5 rounded border ${pt.color} shadow-sm cursor-help" title="${getPatternTooltip(pt.text)}">${pt.text}</span>`
-                    ).join('');
+                    patternContainer.innerHTML = patterns.map(pt => `
+                        <div class="ai-tooltip-container">
+                            <span class="text-[11px] font-extrabold px-2 py-0.5 rounded border ${pt.color} shadow-sm">${pt.text}</span>
+                            <div class="ai-tooltip-box">${getPatternTooltip(pt.text)}</div>
+                        </div>
+                    `).join('');
                 } else {
                     patternContainer.innerHTML = `<span class="text-[11px] text-slate-500">데이터 부족</span>`;
                 }
