@@ -25,31 +25,22 @@ jobs:
       - name: 📦 필요 라이브러리 설치
         run: |
           python -m pip install --upgrade pip
-          # 🌟 차트 작도를 위한 matplotlib 추가
-          pip install requests beautifulsoup4 pandas pykrx pandas-ta matplotlib
+          pip install requests beautifulsoup4 pandas pykrx pandas-ta
 
       - name: 🚀 데이터 수집 봇 실행
         run: python update_data.py
 
-      - name: 💾 결과 파일 및 차트 커밋 (안전 모드)
+      - name: 💾 결과 파일(quant_data.json) 커밋 및 푸시
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          
-          # 🌟 1. 필수 데이터 파일 먼저 추가
-          git add quant_data.json free_float_report.csv
-          
-          # 🌟 2. 차트 폴더가 비어있어도 에러가 나지 않도록 안전하게(if) 추가
-          if [ -d "charts" ]; then git add charts/; fi
-          if [ -d "charts_foreign" ]; then git add charts_foreign/; fi
-          
-          # 🌟 3. 변경 사항이 있을 때만 푸시
-          git diff --quiet && git diff --staged --quiet || (git commit -m "Auto-update quant data and charts" && git push)
+          git add quant_data.json
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Auto-update quant data" && git push)
 
       - name: ⚙️ GitHub Pages 설정
         uses: actions/configure-pages@v4
       
-      - name: 📦 정적 파일 빌드
+      - name: 📦 정적 파일 빌드(업로드 준비)
         uses: actions/upload-pages-artifact@v3
         with:
           path: '.'
