@@ -276,6 +276,31 @@
                             </div>
                             <button onclick="addWatchlistItem()" class="bg-amber-500 text-white font-bold py-2 px-4 rounded text-sm hover:bg-amber-600 transition shadow-sm shrink-0">+ 관심종목 등록</button>
                         </div>
+                    
+                        <!-- 👇 새로 추가된 패턴 다중 선택 체크박스 영역 👇 -->
+                        <div class="flex flex-col gap-1.5 p-2 bg-white rounded border border-amber-200 shadow-sm">
+                            <div class="text-[11px] font-bold text-slate-500">✨ 패턴 및 지표 필터 (다중 선택 가능 - 선택 시 해당 조건이 모두 포함된 종목만 표시)</div>
+                            <div id="patternFilterCheckboxes" class="flex flex-wrap gap-2">
+                                <label class="flex items-center gap-1 cursor-pointer hover:bg-slate-50 px-1 rounded"><input type="checkbox" value="돌파완료" onchange="renderWatchlistTable()" class="w-3 h-3"><span class="text-xs font-semibold text-rose-700">⚡돌파완료</span></label>
+                                <label class="flex items-center gap-1 cursor-pointer hover:bg-slate-50 px-1 rounded"><input type="checkbox" value="돌파임박" onchange="renderWatchlistTable()" class="w-3 h-3"><span class="text-xs font-semibold text-amber-600">⏳돌파임박</span></label>
+                                <label class="flex items-center gap-1 cursor-pointer hover:bg-slate-50 px-1 rounded"><input type="checkbox" value="구름대돌파" onchange="renderWatchlistTable()" class="w-3 h-3"><span class="text-xs font-semibold text-indigo-600">☁️구름대돌파</span></label>
+                                <label class="flex items-center gap-1 cursor-pointer hover:bg-slate-50 px-1 rounded"><input type="checkbox" value="MACD 양수" onchange="renderWatchlistTable()" class="w-3 h-3"><span class="text-xs font-semibold text-purple-600">🧲MACD양수</span></label>
+                                <label class="flex items-center gap-1 cursor-pointer hover:bg-slate-50 px-1 rounded"><input type="checkbox" value="골든크로스" onchange="renderWatchlistTable()" class="w-3 h-3"><span class="text-xs font-semibold text-amber-500">✨골든크로스</span></label>
+                                <label class="flex items-center gap-1 cursor-pointer hover:bg-slate-50 px-1 rounded"><input type="checkbox" value="20일선 돌파" onchange="renderWatchlistTable()" class="w-3 h-3"><span class="text-xs font-semibold text-emerald-600">🚀20일선돌파</span></label>
+                                <label class="flex items-center gap-1 cursor-pointer hover:bg-slate-50 px-1 rounded"><input type="checkbox" value="60일선 돌파" onchange="renderWatchlistTable()" class="w-3 h-3"><span class="text-xs font-semibold text-emerald-700">🚀60일선돌파</span></label>
+                            </div>
+                        </div>
+                        <!-- 👆 여기까지 👆 -->
+                    
+                        <!-- 섹터 필터 동적 생성 영역 -->
+                        <div id="watchSectorFilters" class="flex flex-wrap gap-2 pt-1 border-t border-amber-200/50">
+                        </div>
+                            <div class="relative flex-1">
+                                <input type="text" id="watchSearchInput" oninput="showWatchSuggestions()" onkeypress="if(event.key==='Enter') { addWatchlistItem(); }" placeholder="관심종목 검색 (예: 삼성전자)" class="w-full border border-amber-200 p-2 rounded text-sm font-medium focus:outline-none focus:border-amber-400" autocomplete="off">
+                                <div id="watchSuggestionBox" class="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-300 rounded-lg shadow-xl hidden z-50 max-h-48 overflow-y-auto text-left"></div>
+                            </div>
+                            <button onclick="addWatchlistItem()" class="bg-amber-500 text-white font-bold py-2 px-4 rounded text-sm hover:bg-amber-600 transition shadow-sm shrink-0">+ 관심종목 등록</button>
+                        </div>
                         <!-- 섹터 필터 동적 생성 영역 -->
                         <div id="watchSectorFilters" class="flex flex-wrap gap-2 pt-1 border-t border-amber-200/50">
                         </div>
@@ -1808,6 +1833,44 @@
                 filteredWatchlist = filteredWatchlist.filter(item => item.corpName.toLowerCase().includes(searchKeyword));
             }
 
+            // 👇 새로 추가: 패턴 다중 체크박스 필터링 적용 👇
+            const patternCheckboxes = document.querySelectorAll('#patternFilterCheckboxes input[type="checkbox"]:checked');
+            const requiredPatterns = Array.from(patternCheckboxes).map(cb => cb.value);
+
+            if (requiredPatterns.length > 0) {
+                filteredWatchlist = filteredWatchlist.filter(item => {
+                    const qData = globalQuantData ? globalQuantData[item.ticker] : null;
+                    const cp = qData && qData.chartPattern ? qData.chartPattern : '';
+                    const tech = qData && qData.tech ? qData.tech : null;
+                    
+                    let signals = [];
+                    if (cp.includes('돌파완료')) signals.push('돌파완료');
+                    if (cp.includes('돌파임박')) signals.push('돌파임박');
+                    if (cp.includes('구름대돌파')) signals.push('구름대돌파');
+                    
+                    if (tech && tech.ma5 !== '-' && tech.ma20 !== '-') {
+                        let currentPriceNum = 0;
+                        if (livePortfolioPrices[item.ticker]) {
+                            currentPriceNum = parseInt(String(livePortfolioPrices[item.ticker]).replace(/,/g, ''), 10) || 0;
+                        } else if (qData) {
+                            currentPriceNum = parseInt(String(qData.price).replace(/,/g, ''), 10) || 0;
+                        }
+                        const m5 = parseInt(String(tech.ma5).replace(/,/g, '')) || 0;
+                        const m20 = parseInt(String(tech.ma20).replace(/,/g, '')) || 0;
+                        const m60 = parseInt(String(tech.ma60).replace(/,/g, '')) || 0;
+                        const macd = parseFloat(String(tech.macd).replace(/,/g, ''));
+                        
+                        if (currentPriceNum > m20 && m5 <= m20) signals.push('20일선 돌파');
+                        if (currentPriceNum > m60 && m20 <= m60) signals.push('60일선 돌파');
+                        if (m5 > m20 && m5 < m20 * 1.05) signals.push('골든크로스');
+                        if (!isNaN(macd) && macd > 0) signals.push('MACD 양수');
+                    }
+                    
+                    // 선택된 모든 패턴이 해당 종목의 signals 배열에 포함되어 있는지 확인
+                    return requiredPatterns.every(pattern => signals.includes(pattern));
+                });
+            }
+
             if (filteredWatchlist.length === 0) {
                 tbody.innerHTML = `<tr><td colspan="8" class="text-center p-4 text-xs text-slate-400">조건에 맞는 관심종목이 없습니다.</td></tr>`;
                 return;
@@ -1859,76 +1922,69 @@
                 filteredWatchlist = filteredWatchlist.filter(item => item._foreignIncDays >= 5);
             }
 
-            // 👇 1. MACD 지표까지 포함된 최강 상승 신호 완전판 (이걸로 덮어씌우세요) 👇
-            if (sortMode === 'filter_upward_foreign') {
-                filteredWatchlist = filteredWatchlist.filter(item => {
-                    item._upwardSignals = []; 
-                    
-                    const qData = globalQuantData ? globalQuantData[item.ticker] : null;
-                    const cp = qData && qData.chartPattern ? qData.chartPattern : '';
-                    const tech = qData && qData.tech ? qData.tech : null;
-                    
-                    // 🚨 하락 암시 캔들 탈락 (단, '하락 쐐기형'은 강력한 상승 패턴이므로 구제)
-                    const isBearishCandle = (cp.includes('하락') && !cp.includes('하락 쐐기형')) || cp.includes('이탈') || cp.includes('흑삼병');
-                    if (isBearishCandle) return false;
+            // 🌟 관심종목 화면용 뱃지(Signals) 사전 생성 (정렬 모드와 상관없이 항상 생성)
+            filteredWatchlist.forEach(item => {
+                item._upwardSignals = []; 
+                const qData = globalQuantData ? globalQuantData[item.ticker] : null;
+                const cp = qData && qData.chartPattern ? qData.chartPattern : '';
+                const tech = qData && qData.tech ? qData.tech : null;
+                
+                const isBearishCandle = (cp.includes('하락') && !cp.includes('하락 쐐기형')) || cp.includes('이탈') || cp.includes('흑삼병');
+                if (isBearishCandle) return; // 하락 캔들은 뱃지 달지 않음
 
-                    // 🌟 10대 상승 패턴 뱃지 달기
-                    if (cp.includes('역헤드앤숄더')) item._upwardSignals.push('역헤드앤숄더');
-                    if (cp.includes('컵앤핸들')) item._upwardSignals.push('컵앤핸들');
-                    if (cp.includes('상승 삼각수렴') || cp.includes('삼각수렴')) item._upwardSignals.push('삼각수렴');
-                    if (cp.includes('불 플래그')) item._upwardSignals.push('불플래그');
-                    if (cp.includes('하락 쐐기형')) item._upwardSignals.push('하락쐐기형');
-                    if (cp.includes('삼중 바닥')) item._upwardSignals.push('삼중바닥');
-                    if (cp.includes('원형 바닥')) item._upwardSignals.push('원형바닥');
-                    if (cp.includes('불 페넌트')) item._upwardSignals.push('불페넌트');
-                    if (cp.includes('상승 박스권')) item._upwardSignals.push('박스권돌파');
-                    if (cp.includes('V자형')) item._upwardSignals.push('V자반등');
-                    if (cp.includes('적삼병')) item._upwardSignals.push('적삼병');
-                    
-                    // [추가된 3가지 뱃지]
-                    if (cp.includes('돌파완료')) item._upwardSignals.push('돌파완료');
-                    if (cp.includes('돌파임박')) item._upwardSignals.push('돌파임박');
-                    if (cp.includes('구름대돌파')) item._upwardSignals.push('구름대돌파');
-    
-                    // 일반 '상승', '돌파' 텍스트 처리
-                    if (cp.includes('상승') && !cp.includes('상승 삼각수렴') && !cp.includes('상승 박스권')) item._upwardSignals.push('상승캔들');
-                    if (cp.includes('돌파') && !cp.includes('상승 박스권') && !cp.includes('구름대돌파') && !cp.includes('돌파완료') && !cp.includes('돌파임박')) item._upwardSignals.push('돌파캔들');
-                    
-                    // 차트 및 보조지표 종합 상승 신호 뱃지 달기 (MACD 추가)
-                    if (tech && tech.ma5 !== '-' && tech.ma20 !== '-') {
-                        let currentPriceNum = 0;
-                        if (livePortfolioPrices[item.ticker]) {
-                            currentPriceNum = parseInt(String(livePortfolioPrices[item.ticker]).replace(/,/g, ''), 10) || 0;
-                        } else if (qData) {
-                            currentPriceNum = parseInt(String(qData.price).replace(/,/g, ''), 10) || 0;
-                        }
-                        
-                        const m5 = parseInt(String(tech.ma5).replace(/,/g, '')) || 0;
-                        const m20 = parseInt(String(tech.ma20).replace(/,/g, '')) || 0;
-                        const m60 = parseInt(String(tech.ma60).replace(/,/g, '')) || 0;
-                        const rsi = parseFloat(tech.rsi) || 50;
-                        
-                        // 👈 MACD 값을 가져오고 콤마 제거 후 숫자로 변환
-                        const macd = parseFloat(String(tech.macd).replace(/,/g, '')); 
-                        
-                        if (currentPriceNum > m20 && m5 <= m20) item._upwardSignals.push('20일선 돌파');
-                        if (currentPriceNum > m60 && m20 <= m60) item._upwardSignals.push('60일선 돌파');
-                        if (m5 > m20 && m5 < m20 * 1.05) item._upwardSignals.push('골든크로스');
-                        if (m5 > m20 && m20 > m60) item._upwardSignals.push('정배열');
-                        if (rsi >= 30 && rsi <= 45) item._upwardSignals.push('RSI 반등');
-                        
-                        // 👈 MACD 값이 양수(0선 이상)이면 강력한 추세 상승 신호로 뱃지 달기
-                        if (!isNaN(macd) && macd > 0) item._upwardSignals.push('MACD 양수');
-                        
-                        if (tech.bbLower && tech.bbLower !== '-') {
-                            const bbL = parseInt(tech.bbLower);
-                            if (currentPriceNum >= bbL && currentPriceNum <= bbL * 1.05) item._upwardSignals.push('BB 하단지지');
-                        }
+                // 🌟 색상이 적용된 객체 형태로 저장
+                if (cp.includes('역헤드앤숄더')) item._upwardSignals.push({text: '역헤드앤숄더', cls: 'text-rose-700 bg-rose-50 border-rose-200'});
+                if (cp.includes('컵앤핸들')) item._upwardSignals.push({text: '컵앤핸들', cls: 'text-rose-700 bg-rose-50 border-rose-200'});
+                if (cp.includes('상승 삼각수렴') || cp.includes('삼각수렴')) item._upwardSignals.push({text: '삼각수렴', cls: 'text-rose-700 bg-rose-50 border-rose-200'});
+                if (cp.includes('불 플래그')) item._upwardSignals.push({text: '불플래그', cls: 'text-rose-700 bg-rose-50 border-rose-200'});
+                if (cp.includes('하락 쐐기형')) item._upwardSignals.push({text: '하락쐐기형', cls: 'text-rose-700 bg-rose-50 border-rose-200'});
+                if (cp.includes('삼중 바닥')) item._upwardSignals.push({text: '삼중바닥', cls: 'text-rose-700 bg-rose-50 border-rose-200'});
+                if (cp.includes('원형 바닥')) item._upwardSignals.push({text: '원형바닥', cls: 'text-rose-700 bg-rose-50 border-rose-200'});
+                if (cp.includes('불 페넌트')) item._upwardSignals.push({text: '불페넌트', cls: 'text-rose-700 bg-rose-50 border-rose-200'});
+                if (cp.includes('상승 박스권')) item._upwardSignals.push({text: '박스권돌파', cls: 'text-rose-700 bg-rose-50 border-rose-200'});
+                if (cp.includes('V자형')) item._upwardSignals.push({text: 'V자반등', cls: 'text-rose-700 bg-rose-50 border-rose-200'});
+                if (cp.includes('적삼병')) item._upwardSignals.push({text: '적삼병', cls: 'text-rose-700 bg-rose-50 border-rose-200'});
+                
+                // 🔥 구분을 위한 색상 변경
+                if (cp.includes('돌파완료')) item._upwardSignals.push({text: '⚡돌파완료', cls: 'text-white bg-rose-600 border-rose-700 shadow-sm'});
+                if (cp.includes('돌파임박')) item._upwardSignals.push({text: '⏳돌파임박', cls: 'text-amber-800 bg-amber-100 border-amber-300'});
+                if (cp.includes('구름대돌파')) item._upwardSignals.push({text: '☁️구름대돌파', cls: 'text-indigo-700 bg-indigo-50 border-indigo-200'});
+
+                if (cp.includes('상승') && !cp.includes('상승 삼각수렴') && !cp.includes('상승 박스권')) item._upwardSignals.push({text: '상승캔들', cls: 'text-slate-600 bg-slate-100 border-slate-200'});
+                if (cp.includes('돌파') && !cp.includes('상승 박스권') && !cp.includes('구름대돌파') && !cp.includes('돌파완료') && !cp.includes('돌파임박')) item._upwardSignals.push({text: '돌파캔들', cls: 'text-slate-600 bg-slate-100 border-slate-200'});
+                
+                if (tech && tech.ma5 !== '-' && tech.ma20 !== '-') {
+                    let currentPriceNum = 0;
+                    if (livePortfolioPrices[item.ticker]) {
+                        currentPriceNum = parseInt(String(livePortfolioPrices[item.ticker]).replace(/,/g, ''), 10) || 0;
+                    } else if (qData) {
+                        currentPriceNum = parseInt(String(qData.price).replace(/,/g, ''), 10) || 0;
                     }
                     
-                    // 외인 순매수이면서 동시에 뱃지(상승신호)가 1개라도 달린 종목만 통과!
-                    return item._foreignChange > 0 && item._upwardSignals.length > 0;
-                });
+                    const m5 = parseInt(String(tech.ma5).replace(/,/g, '')) || 0;
+                    const m20 = parseInt(String(tech.ma20).replace(/,/g, '')) || 0;
+                    const m60 = parseInt(String(tech.ma60).replace(/,/g, '')) || 0;
+                    const rsi = parseFloat(tech.rsi) || 50;
+                    const macd = parseFloat(String(tech.macd).replace(/,/g, '')); 
+                    
+                    if (currentPriceNum > m20 && m5 <= m20) item._upwardSignals.push({text: '🚀20일선 돌파', cls: 'text-emerald-700 bg-emerald-50 border-emerald-200'});
+                    if (currentPriceNum > m60 && m20 <= m60) item._upwardSignals.push({text: '🚀60일선 돌파', cls: 'text-emerald-800 bg-emerald-100 border-emerald-300'});
+                    if (m5 > m20 && m5 < m20 * 1.05) item._upwardSignals.push({text: '✨골든크로스', cls: 'text-amber-700 bg-amber-50 border-amber-200'});
+                    if (m5 > m20 && m20 > m60) item._upwardSignals.push({text: '🔥정배열', cls: 'text-red-700 bg-red-100 border-red-300'});
+                    if (rsi >= 30 && rsi <= 45) item._upwardSignals.push({text: '📈RSI 반등', cls: 'text-purple-700 bg-purple-50 border-purple-200'});
+                    
+                    if (!isNaN(macd) && macd > 0) item._upwardSignals.push({text: '🧲MACD 양수', cls: 'text-purple-800 bg-purple-100 border-purple-300'});
+                    
+                    if (tech.bbLower && tech.bbLower !== '-') {
+                        const bbL = parseInt(tech.bbLower);
+                        if (currentPriceNum >= bbL && currentPriceNum <= bbL * 1.05) item._upwardSignals.push({text: 'BB 하단지지', cls: 'text-cyan-700 bg-cyan-50 border-cyan-200'});
+                    }
+                }
+            });
+
+            // 필터링 적용 (외인 매수 + 상승패턴)
+            if (sortMode === 'filter_upward_foreign') {
+                filteredWatchlist = filteredWatchlist.filter(item => item._foreignChange > 0 && item._upwardSignals.length > 0);
             }
 
             filteredWatchlist.sort((a, b) => {
@@ -2082,10 +2138,10 @@
                     ${sectorTdHtml}
                     <td class="p-2 text-left align-middle whitespace-nowrap">
                         <button onclick="selectCompany('${item.corpName}', '${item.ticker}')" class="font-bold text-slate-800 hover:text-amber-600 text-left underline underline-offset-2 block">${item.corpName}</button>
-                        <div class="flex items-center gap-1 mt-0.5">
+                        <div class="flex flex-wrap items-center gap-1 mt-1">
                             <span class="text-[10px] font-mono text-slate-400 bg-slate-50 px-1 rounded border border-slate-100 inline-block">${item.ticker}</span>
                             ${(item._upwardSignals && item._upwardSignals.length > 0) 
-                                ? item._upwardSignals.map(sig => `<span class="text-[9px] font-extrabold text-rose-600 bg-rose-50 border border-rose-200 px-1 rounded shadow-sm">${sig}</span>`).join('') 
+                                ? item._upwardSignals.map(sig => `<span class="text-[10px] font-extrabold px-1.5 py-0.5 rounded border ${sig.cls}">${sig.text}</span>`).join('') 
                                 : ''}
                         </div>
                     </td>
