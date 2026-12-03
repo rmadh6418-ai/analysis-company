@@ -300,6 +300,131 @@ def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, p
     fig.tight_layout()
     canvas.print_png(save_path)
 
+# =========================================================================
+# 🌟 [여기에 2번 코드를 추가합니다] 1년치 외국인 누적 수급 차트 생성기
+# =========================================================================
+def generate_foreign_trend_chart(ticker, closes, foreign_buy_history, name):
+    os.makedirs("charts_foreign", exist_ok=True)
+    save_path = f"charts_foreign/{ticker}_foreign_1y.png"
+    
+    # 두 데이터 중 짧은 쪽에 맞춤 (최대 250일)
+    n = min(len(closes), len(foreign_buy_history))
+    if n == 0: return
+    
+    c_arr = closes[-n:]
+    f_arr = foreign_buy_history[-n:]
+    
+    # 외국인 순매수 누적합 계산
+    cum_buy = []
+    current_sum = 0
+    for val in f_arr:
+        current_sum += val
+        cum_buy.append(current_sum)
+        
+    fig = Figure(figsize=(10, 5), dpi=130)
+    canvas = FigureCanvasAgg(fig)
+    ax1 = fig.add_subplot(111)
+    
+    fig.patch.set_facecolor('#ffffff')
+    ax1.set_facecolor('#ffffff')
+    
+    # 1. 좌측 Y축: 주가 (어두운 슬레이트 그레이)
+    line1 = ax1.plot(range(n), c_arr, color='#334155', linewidth=1.5, label='종가(Price)')
+    ax1.set_ylabel('주가 (원)', color='#334155', fontsize=10)
+    ax1.tick_params(axis='y', colors='#334155')
+    ax1.grid(True, linestyle=':', alpha=0.4, color='#cbd5e1')
+    
+    # 2. 우측 Y축: 외국인 누적 순매수 (보라색)
+    ax2 = ax1.twinx()
+    line2 = ax2.plot(range(n), cum_buy, color='#8b5cf6', linewidth=2, label='외국인 누적 순매수(주)')
+    ax2.set_ylabel('누적 순매수량', color='#8b5cf6', fontsize=10)
+    ax2.tick_params(axis='y', colors='#8b5cf6')
+    
+    # 기준선 (0주) 표시
+    ax2.axhline(0, color='#94a3b8', linestyle='--', linewidth=1, alpha=0.6)
+    
+    # 차트 외곽선 정리
+    ax1.spines['top'].set_visible(False)
+    ax2.spines['top'].set_visible(False)
+    ax2.spines['right'].set_color('#8b5cf6')
+    ax1.spines['left'].set_color('#334155')
+    
+    # 통합 레전드 표시
+    lines = line1 + line2
+    labels = [l.get_label() for l in lines]
+    ax1.legend(lines, labels, loc='upper left', fontsize=9, framealpha=0.9)
+    
+    # 타이틀 배지
+    ax1.text(0.02, 0.93, f"[{ticker}] {name} - 1년 외국인 누적 수급", transform=ax1.transAxes,
+            fontsize=11, fontweight='bold', color='#1e293b',
+            bbox=dict(boxstyle='round,pad=0.3', facecolor='#f8fafc', edgecolor='#e2e8f0'))
+            
+    fig.tight_layout()
+    canvas.print_png(save_path)
+
+# =========================================================================
+# 🌟 [여기에 2번 코드를 추가합니다] 1년치 외국인 누적 수급 차트 생성기
+# =========================================================================
+def generate_foreign_trend_chart(ticker, closes, foreign_buy_history, name):
+    os.makedirs("charts_foreign", exist_ok=True)
+    save_path = f"charts_foreign/{ticker}_foreign_1y.png"
+    
+    # 두 데이터 중 짧은 쪽에 맞춤 (최대 250일)
+    n = min(len(closes), len(foreign_buy_history))
+    if n == 0: return
+    
+    c_arr = closes[-n:]
+    f_arr = foreign_buy_history[-n:]
+    
+    # 외국인 순매수 누적합 계산
+    cum_buy = []
+    current_sum = 0
+    for val in f_arr:
+        current_sum += val
+        cum_buy.append(current_sum)
+        
+    fig = Figure(figsize=(10, 5), dpi=130)
+    canvas = FigureCanvasAgg(fig)
+    ax1 = fig.add_subplot(111)
+    
+    fig.patch.set_facecolor('#ffffff')
+    ax1.set_facecolor('#ffffff')
+    
+    # 1. 좌측 Y축: 주가 (어두운 슬레이트 그레이)
+    line1 = ax1.plot(range(n), c_arr, color='#334155', linewidth=1.5, label='종가(Price)')
+    ax1.set_ylabel('주가 (원)', color='#334155', fontsize=10)
+    ax1.tick_params(axis='y', colors='#334155')
+    ax1.grid(True, linestyle=':', alpha=0.4, color='#cbd5e1')
+    
+    # 2. 우측 Y축: 외국인 누적 순매수 (보라색)
+    ax2 = ax1.twinx()
+    line2 = ax2.plot(range(n), cum_buy, color='#8b5cf6', linewidth=2, label='외국인 누적 순매수(주)')
+    ax2.set_ylabel('누적 순매수량', color='#8b5cf6', fontsize=10)
+    ax2.tick_params(axis='y', colors='#8b5cf6')
+    
+    # 기준선 (0주) 표시
+    ax2.axhline(0, color='#94a3b8', linestyle='--', linewidth=1, alpha=0.6)
+    
+    # 차트 외곽선 정리
+    ax1.spines['top'].set_visible(False)
+    ax2.spines['top'].set_visible(False)
+    ax2.spines['right'].set_color('#8b5cf6')
+    ax1.spines['left'].set_color('#334155')
+    
+    # 통합 레전드 표시
+    lines = line1 + line2
+    labels = [l.get_label() for l in lines]
+    ax1.legend(lines, labels, loc='upper left', fontsize=9, framealpha=0.9)
+    
+    # 타이틀 배지
+    ax1.text(0.02, 0.93, f"[{ticker}] {name} - 1년 외국인 누적 수급", transform=ax1.transAxes,
+            fontsize=11, fontweight='bold', color='#1e293b',
+            bbox=dict(boxstyle='round,pad=0.3', facecolor='#f8fafc', edgecolor='#e2e8f0'))
+            
+    fig.tight_layout()
+    canvas.print_png(save_path)
+# =========================================================================
+
 # ================= 개별 종목 정보 수집 메인 함수 ================= #
 def fetch_stock_data(name, ticker):
     # 기술적 지표 저장 공간 확보 (새로 추가된 주식수 필드 포함)
@@ -345,7 +470,7 @@ def fetch_stock_data(name, ticker):
 
     # 차트 데이터(fchart) 파싱 및 기술적 지표 계산
     try:
-        chart_url = f"https://fchart.stock.naver.com/sise.nhn?symbol={ticker}&timeframe=day&count=150&requestType=0"
+        chart_url = f"https://fchart.stock.naver.com/sise.nhn?symbol={ticker}&timeframe=day&count=250&requestType=0"
         chart_res = session.get(chart_url, timeout=5).text
         
         # 🌟 시가, 고가, 저가, 종가, 거래량을 모두 담을 리스트 준비
@@ -817,54 +942,58 @@ def fetch_stock_data(name, ticker):
         stock_info["foreignIncDays"] = 0
         stock_info["foreignNetBuy"] = 0
         stock_info["prevForeignRate"] = "-"
+        stock_info["foreignBuyHistory"] = [] # 🌟 누적 그래프를 위한 리스트 추가
         
         # 🔥 핵심 원인 해결: 폐기된 investor/trend 주소를 최신 trend 주소로 변경
-        api_url = f"https://m.stock.naver.com/api/stock/{ticker}/trend?page=1&pageSize=15"
+        api_url = f"https://m.stock.naver.com/api/stock/{ticker}/trend?page=1&pageSize=250"
         api_res = session.get(api_url, timeout=5)
         
-        # 응답이 정상(200)일 때만 데이터 파싱
         if api_res.status_code == 200:
             res_json = api_res.json()
             items = res_json if isinstance(res_json, list) else res_json.get("items", [])
             
-            if len(items) >= 2:
+            # 🌟 [수정됨] 250일치 수급 데이터를 담을 임시 리스트
+            foreign_history_temp = []
+            
+            for i, row in enumerate(items):
+                val = str(row.get("foreignerPureBuyQuant", "0")).replace(",", "").replace("+", "")
+                buy_quant = int(val) if val.replace("-", "").isdigit() else 0
+                foreign_history_temp.append(buy_quant)
+                
                 # 1. 오늘(가장 최근) 데이터: 순매수 수량 & 소진율
-                today = items[0]
-                t_buy = str(today.get("foreignerPureBuyQuant", "0")).replace(",", "").replace("+", "")
-                t_rate = str(today.get("foreignerHoldRatio", ""))
+                if i == 0:
+                    stock_info["foreignNetBuy"] = buy_quant
+                    stock_info["foreignRate"] = str(row.get("foreignerHoldRatio", ""))
                 
-                if t_buy.replace("-", "").isdigit():
-                    stock_info["foreignNetBuy"] = int(t_buy)
-                if t_rate:
-                    stock_info["foreignRate"] = t_rate
-                    
                 # 2. 어제(직전 거래일) 데이터: 증감 계산을 위한 전일 소진율
-                prev = items[1]
-                p_rate = str(prev.get("foreignerHoldRatio", ""))
-                if p_rate:
-                    stock_info["prevForeignRate"] = p_rate
-
-                # 🌟 여기에 전일 거래량(prevVolume) 추출 로직 추가
-                p_vol = str(prev.get("accumulatedTradingVolume", "")).replace(",", "").replace("+", "")
-                if p_vol and p_vol.isdigit():
-                    stock_info["prevVolume"] = int(p_vol)
-                
-                # 3. 외국인 연속 순매수 일수 계산
-                consecutive = 0
-                for row in items:
-                    val = str(row.get("foreignerPureBuyQuant", "0")).replace(",", "").replace("+", "")
-                    if val.replace("-", "").isdigit() and int(val) > 0:
-                        consecutive += 1
-                    else:
-                        break
-                stock_info["foreignIncDays"] = consecutive
+                elif i == 1:
+                    stock_info["prevForeignRate"] = str(row.get("foreignerHoldRatio", ""))
+                    p_vol = str(row.get("accumulatedTradingVolume", "")).replace(",", "").replace("+", "")
+                    if p_vol and p_vol.isdigit():
+                        stock_info["prevVolume"] = int(p_vol)
+            
+            # 🌟 최신순(과거로 감) 데이터를 차트 방향(과거->현재)에 맞게 역순 정렬
+            stock_info["foreignBuyHistory"] = foreign_history_temp[::-1]
+            
+            # 3. 외국인 연속 순매수 일수 계산
+            consecutive = 0
+            for vol in foreign_history_temp:
+                if vol > 0:
+                    consecutive += 1
+                else:
+                    break
+            stock_info["foreignIncDays"] = consecutive
         else:
             print(f"[{ticker}] 네이버 API 통신 거절 (상태코드: {api_res.status_code})")
 
     except Exception as e:
         print(f"[{ticker}] 수급 데이터 API 크롤링 에러: {e}")
     # =========================================================================
-
+    
+    # 🌟 수급 데이터 수집이 끝난 후 차트 생성 함수 호출
+    if "foreignBuyHistory" in stock_info and stock_info["foreignBuyHistory"]:
+        generate_foreign_trend_chart(ticker, closes, stock_info["foreignBuyHistory"], name)
+    
     return ticker, stock_info
 
 # ================= 스크립트 실행 진입점 ================= #
