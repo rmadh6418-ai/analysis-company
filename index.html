@@ -991,6 +991,37 @@
             for (const [name, code] of Object.entries(KOSDAQ150_COMPANIES[sector])) { ALL_COMPANIES[name] = code; CODE_TO_NAME[code] = name; }
         }
 
+        // 🌟 [추가됨] 패턴별 단기/중장기 및 예상 기간 정의 데이터
+        const PATTERN_TIMEFRAMES = {
+            '역헤드앤숄더': { type: '중장기', period: '1~3개월 이상 (강력한 추세 전환)' },
+            '컵앤핸들': { type: '중장기', period: '1~3개월 이상 (대세 상승 초입)' },
+            '상승 삼각수렴': { type: '중기', period: '2주~1개월 (돌파 시점부터 단기 슈팅 가능)' },
+            '불 플래그': { type: '단기/중기', period: '1~3주 (쉬어가는 구간 후 재상승)' },
+            '하락 쐐기형': { type: '중기', period: '2주~1개월 (추세 반전 대기)' },
+            '삼중 바닥': { type: '중장기', period: '1~3개월 이상 (매우 강력한 바닥)' },
+            '원형 바닥': { type: '중장기', period: '3개월 이상 (서서히 턴어라운드)' },
+            '불 페넌트': { type: '단기', period: '며칠~2주 (빠른 재상승)' },
+            '상승 박스권': { type: '중기', period: '2주~1개월 (상단 돌파 시 시세 분출)' },
+            'V자형': { type: '단기', period: '며칠~1주 (급반등, 변동성 주의)' },
+            '적삼병': { type: '단기', period: '3일~1주 (강한 단기 매수세 유입)' },
+            '구름대돌파': { type: '중기', period: '1개월 내외 (본격적인 상승 추세 진입)' },
+            '돌파완료': { type: '단기', period: '1~2주 (돌파 후 지지 여부 확인 필수)' },
+            '돌파임박': { type: '단기', period: '며칠 내 (방향성 결정 구간)' },
+            '하락장악형': { type: '단기', period: '며칠~1주 (즉각적인 리스크 관리 필요)' },
+            '흑삼병': { type: '단기', period: '며칠~1주 (강한 매도세, 접근 금지)' },
+            '유성형': { type: '단기', period: '며칠~1주 (단기 고점 징후)' }
+        };
+
+        // 🌟 [추가됨] 뱃지 텍스트를 분석해 기간 툴팁 텍스트를 만들어주는 함수
+        function getPatternTooltip(patternText) {
+            for (const [key, value] of Object.entries(PATTERN_TIMEFRAMES)) {
+                if (patternText.includes(key)) {
+                    return `[${value.type}] ⏳예상 관찰 기간: ${value.period}`;
+                }
+            }
+            return "💡 마우스를 올려주시면 패턴 정보를 제공합니다."; // 등록되지 않은 일반 지표용
+        }
+        
         // =========================================================================
         // 🌟 섹터별 PER/PBR 및 유동주식수 대비 회전율 기준 로직
         // =========================================================================
@@ -2138,7 +2169,7 @@
                         <!-- 🌟 2. 뱃지들은 폰트 크기를 살짝 줄이고 아래쪽에 태그처럼 정렬 -->
                         <div class="flex flex-wrap gap-1">
                             ${(item._upwardSignals && item._upwardSignals.length > 0) 
-                                ? item._upwardSignals.map(sig => `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded border ${sig.cls} whitespace-nowrap">${sig.text}</span>`).join('') 
+                                ? item._upwardSignals.map(sig => `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded border ${sig.cls} whitespace-nowrap cursor-help" title="${getPatternTooltip(sig.text)}">${sig.text}</span>`).join('') 
                                 : `<span class="text-[9px] text-slate-400 px-1">특이 패턴 없음</span>`}
                         </div>
                     </td>
@@ -2756,7 +2787,7 @@
                     if (patterns.length === 0) patterns.push({ text: "⚖️특이 패턴 없음", color: "bg-slate-100 text-slate-600 border-slate-200" });
 
                     patternContainer.innerHTML = patterns.map(pt => 
-                        `<span class="text-[11px] font-extrabold px-2 py-0.5 rounded border ${pt.color} shadow-sm">${pt.text}</span>`
+                        `<span class="text-[11px] font-extrabold px-2 py-0.5 rounded border ${pt.color} shadow-sm cursor-help" title="${getPatternTooltip(pt.text)}">${pt.text}</span>`
                     ).join('');
                 } else {
                     patternContainer.innerHTML = `<span class="text-[11px] text-slate-500">데이터 부족</span>`;
