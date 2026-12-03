@@ -2414,8 +2414,6 @@
                             </div>
                             <div class="flex gap-1 bg-white/90 p-1 rounded border border-slate-200 shadow-sm">
                                 ${patternBtnHtml}
-                                <!-- 🌟 새로 추가된 수급 차트 버튼 -->
-                                <button onclick="switchChartView('${cleanTicker}', 'foreign_1y')" class="text-[11px] font-extrabold bg-purple-50 border border-purple-200 text-purple-700 hover:bg-purple-100 px-2.5 py-1 rounded shadow-sm">💰 수급(1년)</button>
                                 <button onclick="switchChartView('${cleanTicker}', 'day')" class="text-[11px] font-bold bg-white border border-slate-300 hover:bg-blue-50 text-slate-700 px-2.5 py-1 rounded">일봉</button>
                                 <button onclick="switchChartView('${cleanTicker}', 'week')" class="text-[11px] font-bold bg-white border border-slate-300 hover:bg-emerald-50 text-slate-700 px-2.5 py-1 rounded">주봉</button>
                                 <button onclick="switchChartView('${cleanTicker}', 'month')" class="text-[11px] font-bold bg-white border border-slate-300 hover:bg-purple-50 text-slate-700 px-2.5 py-1 rounded">월봉</button>
@@ -2433,7 +2431,6 @@
             window.__currentDetectedBadge = detectedBadgeText;
         }
 
-        // 차트 전환 전용 함수 (실시간 네이버 차트 <-> 파이썬 AI 작도 차트 <-> 수급 차트)
         function switchChartView(ticker, type) {
             const imgEl = document.getElementById('naver_img');
             const labelEl = document.getElementById('chartStatusLabel');
@@ -2442,13 +2439,7 @@
             if (type === 'pattern') {
                 imgEl.src = `./charts/${ticker}.png?v=${ts}`;
                 labelEl.innerHTML = `<span class="text-rose-600 font-extrabold">📐 AI 자동 작도 차트 (${window.__currentDetectedBadge || '패턴 감지'})</span>`;
-            } 
-            // 🌟 새로 추가된 1년 외국인 수급 차트 로직
-            else if (type === 'foreign_1y') {
-                imgEl.src = `./charts_foreign/${ticker}_foreign_1y.png?v=${ts}`;
-                labelEl.innerHTML = `<span class="text-purple-700 font-extrabold">💰 1년 외국인 누적 수급 트렌드</span>`;
-            } 
-            else {
+            } else {
                 const typeNames = { day: '일봉', week: '주봉', month: '월봉' };
                 imgEl.src = `https://ssl.pstatic.net/imgfinance/chart/item/candle/${type}/${ticker}.png?sidcode=${ts}`;
                 labelEl.innerHTML = `🟢 실시간 네이버 차트 (${typeNames[type]})`;
