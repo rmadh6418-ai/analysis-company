@@ -3,10 +3,12 @@ import json
 import time
 import re
 from concurrent.futures import ThreadPoolExecutor
+
+# [새로 추가된 라이브러리들] 주식수와 유동비율 처리를 위해 필요합니다.
 from datetime import datetime
 import pandas as pd
 from bs4 import BeautifulSoup
-import math
+import math  # 🌟 볼린저밴드 연산용 추가
 import os
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -47,74 +49,129 @@ TARGET_STOCKS = {}
 for sector, companies in KOSPI200_SECTORS.items(): TARGET_STOCKS.update(companies)
 for sector, companies in KOSDAQ150_SECTORS.items(): TARGET_STOCKS.update(companies)
 
+# KRX(pykrx)는 사용하지 않습니다. 총발행주식수는 네이버 종목 API에서 우선 수집하고,
+# 해당 값이 없을 때만 시가총액/현재가로 보조 계산합니다.
+
+
 # ================= 유동주식비율 전용 파서 ================= #
 def parse_free_float_data(html):
-    if not html: return None, None
+    """WiseReport/FnGuide 회사현황 HTML에서 유동주식비율을 라벨 기준으로 추출한다.
+
+    반환값: (비율(float) 또는 None, 유동주식수(int) 또는 None)
+    주의: 페이지 안의 아무 퍼센트나 가져오지 않고, 반드시 유동비율 라벨에
+          붙어 있는 값만 읽는다.
+    """
+    if not html:
+        return None, None
+
     soup = BeautifulSoup(html, "html.parser")
-    labels = ("유동주식수/비율", "유동주식수 / 비율", "발행주식수/유동비율", "발행주식수 / 유동비율", "유동주식비율", "유동비율")
+    labels = (
+        "유동주식수/비율",
+        "유동주식수 / 비율",
+        "발행주식수/유동비율",
+        "발행주식수 / 유동비율",
+        "유동주식비율",
+        "유동비율",
+    )
 
     def clean_number(text):
         text = str(text).replace(",", "").replace("주", "").replace("%", "").strip()
-        try: return float(text)
-        except (TypeError, ValueError): return None
+        try:
+            return float(text)
+        except (TypeError, ValueError):
+            return None
 
     def parse_value(value_text, label):
         value_text = " ".join(str(value_text).split())
-        if not value_text: return None, None
+        if not value_text:
+            return None, None
+
+        # '유동주식수/비율'은 '유동주식수 / 유동비율' 두 값이 함께 있는 경우가 많다.
         if "유동주식수" in label and "/" in value_text:
-            pair = re.search(r"(?P<shares>[\d,]+)\s*주?\s*/\s*(?P<rate>\d{1,3}(?:\.\d+)?)\s*%?", value_text)
+            pair = re.search(
+                r"(?P<shares>[\d,]+)\s*주?\s*/\s*(?P<rate>\d{1,3}(?:\.\d+)?)\s*%?",
+                value_text,
+            )
             if pair:
                 shares = int(pair.group("shares").replace(",", ""))
                 rate = clean_number(pair.group("rate"))
                 if shares > 0 and rate is not None and 0 < rate <= 100:
                     return rate, shares
+
+        # 비율 라벨 뒤의 값 구간만 사용한다. 슬래시가 있으면 마지막 항목이 비율이다.
         ratio_text = value_text.rsplit("/", 1)[-1] if "/" in value_text else value_text
         match = re.search(r"(?<![\d.])(\d{1,3}(?:\.\d+)?)\s*%?", ratio_text)
         if match:
             rate = clean_number(match.group(1))
-            if rate is not None and 0 < rate <= 100: return rate, None
+            if rate is not None and 0 < rate <= 100:
+                return rate, None
         return None, None
 
+    # 1) 표 행 단위로 라벨 셀과 그 오른쪽 값 셀만 연결한다.
     for tr in soup.find_all("tr"):
         cells = tr.find_all(["th", "td"], recursive=False)
         cell_texts = [" ".join(cell.stripped_strings) for cell in cells]
         row_text = " ".join(cell_texts)
+
         selected_label = next((label for label in labels if label in row_text), None)
-        if not selected_label: continue
-        label_index = next((i for i, value in enumerate(cell_texts) if selected_label in value), None)
+        if not selected_label:
+            continue
+
+        label_index = next(
+            (i for i, value in enumerate(cell_texts) if selected_label in value),
+            None,
+        )
         if label_index is not None and label_index + 1 < len(cell_texts):
             value_text = " ".join(cell_texts[label_index + 1:])
         else:
+            # label과 값이 같은 셀/텍스트 노드에 들어 있는 구조 대응
             pos = row_text.find(selected_label)
             value_text = row_text[pos + len(selected_label):] if pos >= 0 else ""
-        rate, float_shares = parse_value(value_text, selected_label)
-        if rate is not None: return rate, float_shares
 
+        rate, float_shares = parse_value(value_text, selected_label)
+        if rate is not None:
+            return rate, float_shares
+
+    # 2) 표가 아닌 레이아웃 대응. label 이후 120자만 확인한다.
     plain = " ".join(soup.get_text(" ", strip=True).split())
     for label in labels:
         for match in re.finditer(re.escape(label), plain):
             value_text = plain[match.end():match.end() + 120]
             rate, float_shares = parse_value(value_text, label)
-            if rate is not None: return rate, float_shares
+            if rate is not None:
+                return rate, float_shares
+
     return None, None
 
+
 def fetch_free_float_from_wisereport(session, ticker):
+    """WiseReport/FnGuide 회사현황 페이지에서 실제 유동주식비율을 가져온다.
+
+    네이버 구형 finance.naver.com URL은 현재 새 stock.naver.com 화면으로
+    리다이렉트될 수 있어 유동비율 수집원으로 사용하지 않는다.
+    """
     urls = [
         f"https://navercomp2.wisereport.co.kr/v2/company/c1010001.aspx?cmp_cd={ticker}",
         f"https://comp.wisereport.co.kr/wisefn/company/c1010001.aspx?cmp_cd={ticker}&cn=",
     ]
     last_error = None
+
     for url in urls:
         try:
             response = session.get(url, timeout=12, allow_redirects=True)
             response.raise_for_status()
             rate, floating_shares = parse_free_float_data(response.text)
-            if rate is not None: return rate, floating_shares, "WiseReport company overview", response.url
-        except Exception as exc: last_error = exc
-    if last_error: return None, None, f"REQUEST_ERROR: {last_error.__class__.__name__}", None
+            if rate is not None:
+                source = "WiseReport company overview"
+                return rate, floating_shares, source, response.url
+        except Exception as exc:
+            last_error = exc
+
+    if last_error:
+        return None, None, f"REQUEST_ERROR: {last_error.__class__.__name__}", None
     return None, None, "LABEL_NOT_FOUND", None
 
-# ================= 10대 패턴 작도 차트 생성기 ================= #
+# ================= AI 10대 패턴 자동 작도 차트 생성기 (돌파완료 / 돌파임박 구분 버전) ================= #
 def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, primary_pattern, status_tag="돌파완료"):
     os.makedirs("charts", exist_ok=True)
     save_path = f"charts/{ticker}.png"
@@ -126,9 +183,11 @@ def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, p
     fig = Figure(figsize=(10, 5), dpi=130)
     canvas = FigureCanvasAgg(fig)
     ax = fig.add_subplot(111)
+    
     fig.patch.set_facecolor('#ffffff')
     ax.set_facecolor('#ffffff')
 
+    # 1. 한국형 캔들 차트 (양봉: 빨강, 음봉: 파랑)
     price_range = max(h_arr) - min(l_arr)
     min_body = price_range * 0.008 if price_range > 0 else 1
 
@@ -139,6 +198,7 @@ def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, p
         height = max(abs(c_arr[i] - o_arr[i]), min_body)
         ax.bar(i, height, bottom=bottom, width=0.62, color=color, edgecolor=color, zorder=4)
 
+    # 2. 이평선 (20일선, 60일선)
     if len(closes) >= 20:
         ma20_list = [sum(closes[len(closes)-n+i-19 : len(closes)-n+i+1])/20 for i in range(n)]
         ax.plot(range(n), ma20_list, color='#f59e0b', linewidth=1.3, alpha=0.75, label='MA20', zorder=2)
@@ -150,20 +210,29 @@ def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, p
     local_troughs = [(idx - offset, val) for idx, val in troughs if idx >= offset]
 
     eng_labels = {
-        "역헤드앤숄더": "Inverse Head & Shoulders", "삼중 바닥": "Triple Bottom", "컵앤핸들": "Cup & Handle",
-        "원형 바닥": "Rounding Bottom", "상승 삼각수렴": "Ascending Triangle", "상승 박스권": "Box Range Breakout",
-        "하락 쐐기형": "Falling Wedge", "불 플래그": "Bull Flag", "불 페넌트": "Bull Pennant", "V자형 반등": "V-Shape Rebound"
+        "역헤드앤숄더": "Inverse Head & Shoulders",
+        "삼중 바닥": "Triple Bottom",
+        "컵앤핸들": "Cup & Handle",
+        "원형 바닥": "Rounding Bottom",
+        "상승 삼각수렴": "Ascending Triangle",
+        "상승 박스권": "Box Range Breakout",
+        "하락 쐐기형": "Falling Wedge",
+        "불 플래그": "Bull Flag",
+        "불 페넌트": "Bull Pennant",
+        "V자형 반등": "V-Shape Rebound"
     }
     chart_title = eng_labels.get(primary_pattern, "AI Pattern")
     is_confirmed = (status_tag == "돌파완료")
     state_en = "BREAKOUT" if is_confirmed else "IMMINENT"
 
+    # 3. 대표 패턴 1개 정밀 작도
     if primary_pattern in ["역헤드앤숄더", "삼중 바닥"] and len(local_troughs) >= 3:
         t_pts = local_troughs[-3:]
         ax.plot([p[0] for p in t_pts], [p[1] for p in t_pts], color='#2563eb', linestyle='--', linewidth=2.5, marker='o', markersize=7, label='Bottom Support', zorder=6)
         if len(local_peaks) >= 2:
             neck_y = max(local_peaks[-2][1], local_peaks[-1][1])
-            ax.plot([local_peaks[-2][0], n-1], [neck_y, neck_y], color='#dc2626', linewidth=2.6, label='Neckline (Target)', zorder=6)
+            start_x = local_peaks[-2][0]
+            ax.plot([start_x, n-1], [neck_y, neck_y], color='#dc2626', linewidth=2.6, label='Neckline (Target)', zorder=6)
 
     elif primary_pattern in ["상승 삼각수렴", "상승 박스권"] and len(local_peaks) >= 2 and len(local_troughs) >= 2:
         p1, p2 = local_peaks[-2], local_peaks[-1]
@@ -188,12 +257,15 @@ def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, p
         min_val = min(c_arr)
         min_idx = c_arr.index(min_val)
         end_cup_idx = n - 6 if primary_pattern == "컵앤핸들" else n - 1
-        ax.plot([0, min_idx, end_cup_idx], [c_arr[0], min_val, c_arr[end_cup_idx]], color='#7c3aed', linewidth=2.6, linestyle='--', marker='o', markersize=6, label='U-Base Curve', zorder=6)
+        u_x = [0, min_idx, end_cup_idx]
+        u_y = [c_arr[0], min_val, c_arr[end_cup_idx]]
+        ax.plot(u_x, u_y, color='#7c3aed', linewidth=2.6, linestyle='--', marker='o', markersize=6, label='U-Base Curve', zorder=6)
         res_y = max(c_arr[0], c_arr[end_cup_idx])
         ax.plot([0, n-1], [res_y, res_y], color='#dc2626', linewidth=2.2, linestyle='-', label='Breakout Rim', zorder=6)
 
     elif primary_pattern in ["불 플래그", "불 페넌트"]:
-        pole_start_idx, pole_top_idx = n - 18, n - 6
+        pole_start_idx = n - 18
+        pole_top_idx = n - 6
         pole_top_val = max(c_arr[-15:-4])
         ax.plot([pole_start_idx, pole_top_idx], [min(c_arr[-20:-10]), pole_top_val], color='#dc2626', linewidth=3.2, label='Flagpole', zorder=6)
         ax.plot([pole_top_idx, n-1], [max(h_arr[-6:]), max(h_arr[-3:])], color='#2563eb', linewidth=2.2, linestyle='--', label='Flag Channel', zorder=6)
@@ -205,6 +277,7 @@ def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, p
         m_i = (n - 15) + rec_15.index(m_v)
         ax.plot([n-15, m_i, n-1], [c_arr[-15], m_v, c_arr[-1]], color='#dc2626', linewidth=2.8, marker='o', markersize=7, label='V-Rebound Path', zorder=6)
 
+    # 현재 종가 포인트 (돌파완료: 빨강 / 돌파임박: 주황)
     dot_color = '#dc2626' if is_confirmed else '#d97706'
     ax.scatter([n-1], [c_arr[-1]], color=dot_color, s=75, zorder=7)
 
@@ -215,79 +288,35 @@ def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, p
     ax.spines['top'].set_visible(False)
     ax.spines['left'].set_visible(False)
 
+    # 좌측 상단 배지 (돌파완료: 레드 톤 / 돌파임박: 앰버 톤)
     badge_fg = '#be123c' if is_confirmed else '#b45309'
     badge_bg = '#fff1f2' if is_confirmed else '#fef3c7'
     badge_ec = '#fecdd3' if is_confirmed else '#fcd34d'
-    ax.text(0.02, 0.93, f"[{ticker}] {chart_title} ({state_en})", transform=ax.transAxes, fontsize=11, fontweight='bold', color=badge_fg, bbox=dict(boxstyle='round,pad=0.3', facecolor=badge_bg, edgecolor=badge_ec))
+    ax.text(0.02, 0.93, f"[{ticker}] {chart_title} ({state_en})", transform=ax.transAxes,
+            fontsize=11, fontweight='bold', color=badge_fg,
+            bbox=dict(boxstyle='round,pad=0.3', facecolor=badge_bg, edgecolor=badge_ec))
     ax.legend(loc='lower left', fontsize=8.5, framealpha=0.9)
 
     fig.tight_layout()
     canvas.print_png(save_path)
 
-# ================= 1년치 외국인 누적 수급 차트 생성기 ================= #
-def generate_foreign_trend_chart(ticker, closes, foreign_buy_history, name):
-    os.makedirs("charts_foreign", exist_ok=True)
-    save_path = f"charts_foreign/{ticker}_foreign_1y.png"
-    
-    n = min(len(closes), len(foreign_buy_history))
-    if n == 0: return
-    
-    c_arr = closes[-n:]
-    f_arr = foreign_buy_history[-n:]
-    
-    cum_buy = []
-    current_sum = 0
-    for val in f_arr:
-        current_sum += val
-        cum_buy.append(current_sum)
-        
-    fig = Figure(figsize=(10, 5), dpi=130)
-    canvas = FigureCanvasAgg(fig)
-    ax1 = fig.add_subplot(111)
-    
-    fig.patch.set_facecolor('#ffffff')
-    ax1.set_facecolor('#ffffff')
-    
-    line1 = ax1.plot(range(n), c_arr, color='#334155', linewidth=1.5, label='종가(Price)')
-    ax1.set_ylabel('주가 (원)', color='#334155', fontsize=10)
-    ax1.tick_params(axis='y', colors='#334155')
-    ax1.grid(True, linestyle=':', alpha=0.4, color='#cbd5e1')
-    
-    ax2 = ax1.twinx()
-    line2 = ax2.plot(range(n), cum_buy, color='#8b5cf6', linewidth=2, label='외국인 누적 순매수(주)')
-    ax2.set_ylabel('누적 순매수량', color='#8b5cf6', fontsize=10)
-    ax2.tick_params(axis='y', colors='#8b5cf6')
-    
-    ax2.axhline(0, color='#94a3b8', linestyle='--', linewidth=1, alpha=0.6)
-    
-    ax1.spines['top'].set_visible(False)
-    ax2.spines['top'].set_visible(False)
-    ax2.spines['right'].set_color('#8b5cf6')
-    ax1.spines['left'].set_color('#334155')
-    
-    lines = line1 + line2
-    labels = [l.get_label() for l in lines]
-    ax1.legend(lines, labels, loc='upper left', fontsize=9, framealpha=0.9)
-    
-    ax1.text(0.02, 0.93, f"[{ticker}] {name} - 1년 외국인 누적 수급", transform=ax1.transAxes, fontsize=11, fontweight='bold', color='#1e293b', bbox=dict(boxstyle='round,pad=0.3', facecolor='#f8fafc', edgecolor='#e2e8f0'))
-            
-    fig.tight_layout()
-    canvas.print_png(save_path)
-
 # ================= 개별 종목 정보 수집 메인 함수 ================= #
 def fetch_stock_data(name, ticker):
+    # 기술적 지표 저장 공간 확보 (새로 추가된 주식수 필드 포함)
     stock_info = {
-        "name": name, "price": "N/A", "targetPrice": "-", "changeRate": "0.00%", "direction": "FLAT", "rawPrice": 0, "volume": "-", "prevVolume": "-",
-        "marketCap": "-", "foreignRate": "-", "prevForeignRate": "-", "foreignNetBuy": 0, "foreignIncDays": 0, "foreignBuyHistory": [],
-        "per": "-", "fwdPer": "-", "pbr": "-", "dividend": "-",
+        "name": name, "price": "N/A", "targetPrice": "-", "changeRate": "0.00%", "direction": "FLAT", "rawPrice": 0,
+        "marketCap": "-", "foreignRate": "-", "per": "-", "fwdPer": "-", "pbr": "-", "dividend": "-",
         "totalShares": 0, "floatingShares": 0, "freeFloatRate": "-",
-        "freeFloatSource": None, "freeFloatStatus": "NOT_COLLECTED", "freeFloatUpdatedAt": None, "floatingSharesMethod": None, "freeFloatUrl": None,
-        "peg": "N/A", "pegDesc": "EPS 부족", "chartPattern": "특이 캔들 없음",
+        "freeFloatSource": None, "freeFloatStatus": "NOT_COLLECTED",
+        "freeFloatUpdatedAt": None, "floatingSharesMethod": None, "freeFloatUrl": None,
+        "peg": "N/A", "pegDesc": "EPS 부족",
+        "chartPattern": "특이 캔들 없음",  # 🌟 캔들 패턴 저장 공간 추가
         "tech": {"ma5": "-", "ma20": "-", "ma33": "-", "ma60": "-", "ma120": "-", "rsi": "-", "macd": "-", "bbUpper": "-", "bbLower": "-"},
         "finance": { "years": [], "revs": [], "ops": [], "opMs": [], "npMs": [], "debts": [], "epss": [] }
     }
     
     session = requests.Session()
+    # 🌟 [우회 로직] GitHub Actions IP 차단을 강력하게 방어하는 브라우저 위장 헤더
     session.headers.update({
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
         "Referer": "https://finance.naver.com/",
@@ -295,6 +324,7 @@ def fetch_stock_data(name, ticker):
         "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7"
     })
     
+    # API 데이터 요청 (에러 방어)
     try: res_basic = session.get(f"https://m.stock.naver.com/api/stock/{ticker}/basic", timeout=5).json()
     except: res_basic = {}
     try: res_integ = session.get(f"https://m.stock.naver.com/api/stock/{ticker}/integration", timeout=5).json()
@@ -302,6 +332,7 @@ def fetch_stock_data(name, ticker):
     try: res_fin = session.get(f"https://m.stock.naver.com/api/stock/{ticker}/finance/annual", timeout=5).json()
     except: res_fin = {}
 
+    # 기본 주가 데이터
     try:
         raw_price_str = "".join(filter(str.isdigit, str(res_basic.get("closePrice", "0"))))
         stock_info["rawPrice"] = int(raw_price_str) if raw_price_str else 0
@@ -312,11 +343,13 @@ def fetch_stock_data(name, ticker):
         elif fluctuation < 0: stock_info["direction"], stock_info["changeRate"] = "DOWN", f"▼ {abs(fluctuation)}%"
     except: pass
 
-    opens, highs, lows, closes, volumes = [], [], [], [], []
+    # 차트 데이터(fchart) 파싱 및 기술적 지표 계산
     try:
-        chart_url = f"https://fchart.stock.naver.com/sise.nhn?symbol={ticker}&timeframe=day&count=250&requestType=0"
+        chart_url = f"https://fchart.stock.naver.com/sise.nhn?symbol={ticker}&timeframe=day&count=150&requestType=0"
         chart_res = session.get(chart_url, timeout=5).text
         
+        # 🌟 시가, 고가, 저가, 종가, 거래량을 모두 담을 리스트 준비
+        opens, highs, lows, closes, volumes = [], [], [], [], []
         for line in chart_res.split('\n'):
             if '<item data=' in line:
                 data_str = line.split('"')[1]
@@ -328,16 +361,18 @@ def fetch_stock_data(name, ticker):
                 volumes.append(float(parts[5]))
         
         if len(closes) > 0:
-            stock_info["volume"] = f"{int(volumes[-1]):,}"
-            
             if len(closes) >= 5: stock_info["tech"]["ma5"] = f"{int(sum(closes[-5:]) / 5):,}"
+            
             if len(closes) >= 20: 
                 ma20 = sum(closes[-20:]) / 20
                 stock_info["tech"]["ma20"] = f"{int(ma20):,}"
+                
+                # 🌟 볼린저 밴드 (20, 2) 계산
                 variance = sum((x - ma20) ** 2 for x in closes[-20:]) / 20
                 std_dev = math.sqrt(variance)
                 stock_info["tech"]["bbUpper"] = int(ma20 + (std_dev * 2))
                 stock_info["tech"]["bbLower"] = int(ma20 - (std_dev * 2))
+                
             if len(closes) >= 33: stock_info["tech"]["ma33"] = f"{int(sum(closes[-33:]) / 33):,}"
             if len(closes) >= 60: stock_info["tech"]["ma60"] = f"{int(sum(closes[-60:]) / 60):,}"
             if len(closes) >= 120: stock_info["tech"]["ma120"] = f"{int(sum(closes[-120:]) / 120):,}"
@@ -346,11 +381,14 @@ def fetch_stock_data(name, ticker):
                 deltas = [closes[i] - closes[i-1] for i in range(1, len(closes))]
                 gains = [d if d > 0 else 0 for d in deltas]
                 losses = [-d if d < 0 else 0 for d in deltas]
+                
                 avg_gain = sum(gains[:14]) / 14
                 avg_loss = sum(losses[:14]) / 14
+                
                 for i in range(14, len(deltas)):
                     avg_gain = (avg_gain * 13 + gains[i]) / 14
                     avg_loss = (avg_loss * 13 + losses[i]) / 14
+                    
                 if avg_loss == 0: stock_info["tech"]["rsi"] = "100.0"
                 else:
                     rs = avg_gain / avg_loss
@@ -360,50 +398,88 @@ def fetch_stock_data(name, ticker):
                 def get_ema(data, period):
                     k = 2 / (period + 1)
                     ema_val = sum(data[:period]) / period
-                    for p in data[period:]: ema_val = (p - ema_val) * k + ema_val
+                    for p in data[period:]:
+                        ema_val = (p - ema_val) * k + ema_val
                     return ema_val
+                    
                 ema12 = get_ema(closes, 12)
                 ema26 = get_ema(closes, 26)
-                stock_info["tech"]["macd"] = f"{(ema12 - ema26):,.1f}"
+                macd_val = ema12 - ema26
+                stock_info["tech"]["macd"] = f"{macd_val:,.1f}"
 
+            # 🌟 순수 파이썬 캔들 패턴 분석 (라이브러리 불필요, 초고속 연산)
             if len(closes) >= 3:
                 pattern_str = ""
+                # 최근 3일치 데이터 (o=시가, c=종가, h=고가, l=저가)
                 o1, c1, h1, l1 = opens[-1], closes[-1], highs[-1], lows[-1]
                 o2, c2, h2, l2 = opens[-2], closes[-2], highs[-2], lows[-2]
                 o3, c3, h3, l3 = opens[-3], closes[-3], highs[-3], lows[-3]
 
+                # 1. 도지(십자)형: 몸통이 전체 캔들 길이의 10% 이하일 때
                 body1 = abs(c1 - o1)
                 range1 = h1 - l1
-                if range1 > 0 and (body1 / range1) < 0.1: pattern_str += "도지(십자)형 "
-                if c2 < o2 and c1 > o1 and c1 > o2 and o1 < c2: pattern_str += "상승장악형 "
-                elif c2 > o2 and c1 < o1 and c1 < o2 and o1 > c2: pattern_str += "하락장악형 "
-                if c1 > o1 and c2 > o2 and c3 > o3 and c1 > c2 > c3: pattern_str += "적삼병 "
-                elif c1 < o1 and c2 < o2 and c3 < o3 and c1 < c2 < c3: pattern_str += "흑삼병 "
-                
+                if range1 > 0 and (body1 / range1) < 0.1:
+                    pattern_str += "도지(십자)형 "
+
+                # 2. 장악형: 전일 몸통을 당일 몸통이 완전히 감쌀 때
+                if c2 < o2 and c1 > o1 and c1 > o2 and o1 < c2:
+                    pattern_str += "상승장악형 "
+                elif c2 > o2 and c1 < o1 and c1 < o2 and o1 > c2:
+                    pattern_str += "하락장악형 "
+
+                # 3. 적삼병 / 흑삼병: 3거래일 연속 상승 또는 하락 추세
+                if c1 > o1 and c2 > o2 and c3 > o3 and c1 > c2 > c3:
+                    pattern_str += "적삼병 "
+                elif c1 < o1 and c2 < o2 and c3 < o3 and c1 < c2 < c3:
+                    pattern_str += "흑삼병 "
+
+                # 🌟 4. 망치형(Hammer) / 역망치형(Shooting Star)
+                body1 = abs(c1 - o1)
                 lower_shadow1 = min(o1, c1) - l1
                 upper_shadow1 = h1 - max(o1, c1)
-                if body1 > 0:
-                    if lower_shadow1 >= body1 * 2.0 and upper_shadow1 <= body1 * 0.5: pattern_str += "망치형(양봉) " if c1 > o1 else "망치형(음봉) "
-                    elif upper_shadow1 >= body1 * 2.0 and lower_shadow1 <= body1 * 0.5: pattern_str += "역망치형(양봉) " if c1 > o1 else "유성형(음봉) "
                 
+                if body1 > 0:
+                    # 밑꼬리가 몸통의 2배 이상, 윗꼬리는 매우 짧음 (망치형: 바닥권 반등 신호)
+                    if lower_shadow1 >= body1 * 2.0 and upper_shadow1 <= body1 * 0.5:
+                        pattern_str += "망치형(양봉) " if c1 > o1 else "망치형(음봉) "
+                    # 윗꼬리가 몸통의 2배 이상, 밑꼬리는 매우 짧음 (역망치/유성형: 단기 고점 신호)
+                    elif upper_shadow1 >= body1 * 2.0 and lower_shadow1 <= body1 * 0.5:
+                        pattern_str += "역망치형(양봉) " if c1 > o1 else "유성형(음봉) "
+                # =========================================================================
+                # 🌟 [정밀 타이트 + 예비돌파 분리] 10대 상승 패턴 검증 알고리즘
+                # =========================================================================
                 if len(closes) >= 60 and len(volumes) >= 22:
                     try:
+                        # 0. 공통 검증 변수
                         avg_vol_20 = sum(volumes[-22:-2]) / 20 if sum(volumes[-22:-2]) > 0 else 1
-                        vol_ratio = max(volumes[-2:]) / avg_vol_20
+                        recent_vol = max(volumes[-2:])
+                        vol_ratio = recent_vol / avg_vol_20
+                        
+                        body1 = abs(c1 - o1)
+                        upper_shadow1 = h1 - max(o1, c1)
+                        # 돌파완료용 캔들: 양봉 또는 전일 대비 상승 + 피뢰침 억제
                         is_valid_candle = ((c1 >= o1) or (c1 >= closes[-2])) and (upper_shadow1 <= max(body1, c1 * 0.01) * 1.3)
+                        # 돌파임박용 캔들: 급락 음봉이 아니며 저항선 매물 출회(긴 윗꼬리)가 없는 상태
                         is_imminent_candle = (c1 >= o1 * 0.99) and (upper_shadow1 <= max(body1, c1 * 0.01) * 1.2)
+                        
                         ma5_val = sum(closes[-5:]) / 5
                         ma20_val = sum(closes[-20:]) / 20
+                        
                         span_a = ((max(highs[-9:]) + min(lows[-9:])) / 2 + (max(highs[-26:]) + min(lows[-26:])) / 2) / 2
                         span_b = (max(highs[-52:]) + min(lows[-52:])) / 2
                         cloud_top = max(span_a, span_b)
 
+                        # 돌파완료 / 돌파임박 판별 헬퍼 함수
                         def eval_breakout_state(res_price, brk_min, brk_max, min_vol, imm_min):
-                            if res_price <= 0: return ""
-                            if res_price * brk_min <= c1 <= res_price * brk_max and is_valid_candle and vol_ratio >= min_vol: return "돌파완료"
-                            if res_price * imm_min <= c1 < res_price * brk_min and c1 > ma5_val and c1 > ma20_val and is_imminent_candle: return "돌파임박"
+                            if res_price <= 0:
+                                return ""
+                            if res_price * brk_min <= c1 <= res_price * brk_max and is_valid_candle and vol_ratio >= min_vol:
+                                return "돌파완료"
+                            if res_price * imm_min <= c1 < res_price * brk_min and c1 > ma5_val and c1 > ma20_val and is_imminent_candle:
+                                return "돌파임박"
                             return ""
 
+                        # 1. 독립 피봇(고점/저점) 탐색
                         def find_pivots(prices, window=3):
                             pks, trs = [], []
                             for i in range(window, len(prices) - window):
@@ -424,16 +500,21 @@ def fetch_stock_data(name, ticker):
                         rp = [p for p in peaks if p[0] >= offset_60]
                         rt = [t for t in troughs if t[0] >= offset_60]
 
+                        # [그룹 A: 중기 바닥·추세 전환 패턴 (우선순위 순 1개만 채택)]
                         macro_pattern, macro_state = "", ""
                         if len(rt) >= 3 and len(rp) >= 2:
                             t1, t2, t3 = rt[-3][1], rt[-2][1], rt[-1][1]
                             neckline = max(rp[-2][1], rp[-1][1])
+                            # ① 역헤드앤숄더
                             if t2 < t1 and t2 < t3 and abs(t1 - t3) / t1 < 0.05:
                                 st = eval_breakout_state(neckline, 0.985, 1.07, 1.2, 0.96)
-                                if st: macro_pattern, macro_state = "역헤드앤숄더", st
+                                if st:
+                                    macro_pattern, macro_state = "역헤드앤숄더", st
+                            # ⑥ 삼중 바닥
                             elif abs(t1 - t2)/t1 < 0.035 and abs(t2 - t3)/t2 < 0.035 and t3 >= min(t1, t2) * 0.98:
                                 st = eval_breakout_state(neckline, 0.985, 1.07, 1.15, 0.96)
-                                if st: macro_pattern, macro_state = "삼중 바닥", st
+                                if st:
+                                    macro_pattern, macro_state = "삼중 바닥", st
 
                         if not macro_pattern and len(rp) >= 2 and len(rt) >= 2:
                             cup_left_high = max(closes[-60:-15])
@@ -441,46 +522,61 @@ def fetch_stock_data(name, ticker):
                             cup_depth = cup_left_high - cup_bottom
                             handle_low = min(lows[-6:])
                             handle_drop = cup_left_high - handle_low
+                            # ② 컵앤핸들
                             if cup_depth >= cup_left_high * 0.08 and 0 < handle_drop <= (cup_depth * 0.45):
                                 st = eval_breakout_state(cup_left_high, 0.98, 1.06, 1.15, 0.955)
-                                if st: macro_pattern, macro_state = "컵앤핸들", st
+                                if st:
+                                    macro_pattern, macro_state = "컵앤핸들", st
 
                         if not macro_pattern:
                             min_60 = min(closes[-60:])
                             min_60_idx = closes[-60:].index(min_60)
                             neckline_round = max(closes[-60:-42])
+                            # ⑦ 원형 바닥
                             if 15 <= min_60_idx <= 45 and c1 > ma20_val:
                                 st = eval_breakout_state(neckline_round, 0.985, 1.06, 1.15, 0.96)
-                                if st: macro_pattern, macro_state = "원형 바닥", st
+                                if st:
+                                    macro_pattern, macro_state = "원형 바닥", st
 
+                        # [그룹 B: 단기 수렴·돌파·급반등 패턴 (우선순위 순 1개만 채택)]
                         micro_pattern, micro_state = "", ""
                         if len(rp) >= 2 and len(rt) >= 2:
                             p1, p2 = rp[-2][1], rp[-1][1]
                             tr1, tr2 = rt[-2][1], rt[-1][1]
                             box_top = max(p1, p2)
+                            # ③ 상승 삼각수렴
                             if abs(p1 - p2)/p1 < 0.025 and tr2 > tr1 * 1.015:
                                 st = eval_breakout_state(box_top, 0.985, 1.06, 1.15, 0.96)
-                                if st: micro_pattern, micro_state = "상승 삼각수렴", st
+                                if st:
+                                    micro_pattern, micro_state = "상승 삼각수렴", st
+                            # ⑨ 상승 박스권
                             elif abs(p1 - p2)/p1 < 0.025 and abs(tr1 - tr2)/tr1 < 0.03:
                                 st = eval_breakout_state(box_top, 0.99, 1.06, 1.2, 0.96)
-                                if st: micro_pattern, micro_state = "상승 박스권", st
+                                if st:
+                                    micro_pattern, micro_state = "상승 박스권", st
+                            # ⑤ 하락 쐐기형
                             elif p2 < p1 * 0.985 and tr2 < tr1 * 0.99 and (p1 - p2) > (tr1 - tr2) * 1.1:
                                 st = eval_breakout_state(p2, 0.99, 1.06, 1.1, 0.965)
-                                if st: micro_pattern, micro_state = "하락 쐐기형", st
+                                if st:
+                                    micro_pattern, micro_state = "하락 쐐기형", st
 
                         if not micro_pattern and len(closes) >= 20:
                             pole_start = min(closes[-20:-10])
                             pole_top = max(closes[-15:-4])
                             pole_height = pole_top - pole_start
                             flag_low = min(lows[-5:])
+                            # ④ 불 플래그 & ⑧ 불 페넌트
                             if pole_height >= pole_start * 0.12 and 0 < (pole_top - flag_low) <= (pole_height * 0.45):
                                 sub_name = "불 페넌트" if (highs[-2] <= highs[-5] * 1.015 and lows[-2] >= lows[-5] * 0.985) else "불 플래그"
-                                if pole_top * 0.98 <= c1 <= pole_top * 1.06 and is_valid_candle: micro_pattern, micro_state = sub_name, "돌파완료"
-                                elif pole_top * 0.955 <= c1 < pole_top * 0.98 and c1 > ma5_val and c1 > ma20_val and is_imminent_candle: micro_pattern, micro_state = sub_name, "돌파임박"
+                                if pole_top * 0.98 <= c1 <= pole_top * 1.06 and is_valid_candle:
+                                    micro_pattern, micro_state = sub_name, "돌파완료"
+                                elif pole_top * 0.955 <= c1 < pole_top * 0.98 and c1 > ma5_val and c1 > ma20_val and is_imminent_candle:
+                                    micro_pattern, micro_state = sub_name, "돌파임박"
 
                         if not micro_pattern:
                             recent_15 = closes[-15:]
                             recent_min_idx = recent_15.index(min(recent_15))
+                            # ⑩ V자형 반등 (이미 5·20일선 돌파 안착한 경우만 인정하므로 돌파완료)
                             if 2 <= recent_min_idx <= 12:
                                 max_before = max(recent_15[:recent_min_idx])
                                 if max_before > 0 and recent_15[recent_min_idx] > 0:
@@ -490,16 +586,20 @@ def fetch_stock_data(name, ticker):
                                         if c1 > ma5_val and c1 > ma20_val and is_valid_candle and vol_ratio >= 1.2:
                                             micro_pattern, micro_state = "V자형 반등", "돌파완료"
 
+                        # 최종 선별 결과 조합
                         candidates = []
                         if macro_pattern: candidates.append((macro_pattern, macro_state))
                         if micro_pattern: candidates.append((micro_pattern, micro_state))
 
                         if candidates:
+                            # 하나라도 돌파완료가 있으면 돌파완료 우선 부여, 아니면 돌파임박
                             overall_state = "돌파완료" if any(st == "돌파완료" for _, st in candidates) else "돌파임박"
                             pattern_names = " ".join([p for p, _ in candidates])
                             final_pattern = f"{overall_state} {pattern_names}"
-                            if c1 > cloud_top: final_pattern += " 구름대돌파"
+                            if c1 > cloud_top:
+                                final_pattern += " 구름대돌파"
                             
+                            # 차트 작도용 대표 패턴 선정 (돌파완료 패턴 우선)
                             confirmed_list = [p for p, st in candidates if st == "돌파완료"]
                             primary_p = confirmed_list[0] if confirmed_list else candidates[0][0]
                             
@@ -507,14 +607,20 @@ def fetch_stock_data(name, ticker):
                             stock_info["hasPatternChart"] = True
                             generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, primary_p, overall_state)
 
-                    except Exception as loop_e: print(f"[{ticker}] 패턴 연산 에러: {loop_e}")
+                    except Exception as loop_e:
+                        print(f"[{ticker}] 패턴 연산 에러: {loop_e}")
+                # =========================================================================
                     
-                    target_10 = ["역헤드앤숄더", "컵앤핸들", "상승 삼각수렴", "불 플래그", "하락 쐐기형", "삼중 바닥", "원형 바닥", "불 페넌트", "상승 박스권", "V자형 반등"]
+                    # 🌟 10대 패턴이 포함된 경우에만 작도 차트 이미지 생성
+                    target_10 = ["역헤드앤숄더", "컵앤핸들", "상승 삼각수렴", "불 플래그", "하락 쐐기형",
+                                 "삼중 바닥", "원형 바닥", "불 페넌트", "상승 박스권", "V자형 반등"]
                     if any(p in pattern_str for p in target_10):
                         stock_info["hasPatternChart"] = True
                         generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, pattern_str)
-    except Exception as e: print(f"[{ticker}] 차트 지표 연산 중 오류 발생: {e}")
+    except Exception as e: 
+        print(f"[{ticker}] 기술적 지표 연산 중 오류 발생: {e}")
 
+    # 목표주가 및 지표 1차 추출 (모바일 API)
     try:
         if res_basic.get("cnsTargetPrice"):
             digits = "".join(filter(str.isdigit, str(res_basic["cnsTargetPrice"])))
@@ -530,6 +636,7 @@ def fetch_stock_data(name, ticker):
             k, c = str(info.get("key", "")).lower(), str(info.get("code", "")).lower()
             n, t = str(info.get("name", "")).lower(), str(info.get("title", "")).lower()
             val = str(info.get("value", "-")).strip()
+            
             if val == "-" or not val: continue
             comb = f"{k} {c} {n} {t}"
             
@@ -537,38 +644,101 @@ def fetch_stock_data(name, ticker):
                 stock_info["marketCap"] = val
             elif any(x in comb for x in ["상장주식수", "주식수"]) and stock_info["totalShares"] == 0:
                 digits = "".join(filter(str.isdigit, val.split('/')[0]))
-                if digits and int(digits) > 0: stock_info["totalShares"] = int(digits)
-            elif any(x in comb for x in ["cnsper", "추정per"]): stock_info["fwdPer"] = val.replace("배", "")
-            elif "per" in comb and not any(x in comb for x in ["cns", "추정", "fwd"]) and stock_info["per"] == "-": stock_info["per"] = val.replace("배", "")
-            elif "pbr" in comb and stock_info["pbr"] == "-": stock_info["pbr"] = val.replace("배", "")
-            elif ("dividend" in comb or "배당" in comb) and stock_info["dividend"] == "-": stock_info["dividend"] = val if "%" in val else f"{val}%"
+                if digits and int(digits) > 0:
+                    stock_info["totalShares"] = int(digits)
+            elif any(x in comb for x in ["foreign", "외국인", "외인"]) and stock_info["foreignRate"] == "-":
+                stock_info["foreignRate"] = val
+            elif any(x in comb for x in ["cnsper", "추정per"]):
+                stock_info["fwdPer"] = val.replace("배", "")
+            elif "per" in comb and not any(x in comb for x in ["cns", "추정", "fwd"]) and stock_info["per"] == "-":
+                stock_info["per"] = val.replace("배", "")
+            elif "pbr" in comb and stock_info["pbr"] == "-":
+                stock_info["pbr"] = val.replace("배", "")
+            elif ("dividend" in comb or "배당" in comb) and stock_info["dividend"] == "-":
+                stock_info["dividend"] = val if "%" in val else f"{val}%"
             elif ("target" in comb or "목표" in comb) and stock_info["targetPrice"] == "-":
                 digits = "".join(filter(str.isdigit, val))
                 if digits and int(digits) > 0: stock_info["targetPrice"] = f"{int(digits):,}"
     except: pass
 
+    # 유동주식비율은 WiseReport 회사현황에서 별도로 수집한다.
     try:
-        found_rate, found_float_shares, found_source, found_url = fetch_free_float_from_wisereport(session, ticker)
+        found_rate, found_float_shares, found_source, found_url = fetch_free_float_from_wisereport(
+            session, ticker
+        )
         if found_rate is not None:
             stock_info["freeFloatRate"] = f"{found_rate:.2f}%"
             stock_info["freeFloatSource"] = found_source
             stock_info["freeFloatStatus"] = "OK"
             stock_info["freeFloatUpdatedAt"] = datetime.now().isoformat(timespec="seconds")
             stock_info["freeFloatUrl"] = found_url
+
+            # 원천 페이지가 유동주식수를 함께 제공하면 그 수치를 우선 사용한다.
             if found_float_shares is not None and found_float_shares > 0:
                 stock_info["floatingShares"] = int(found_float_shares)
                 stock_info["floatingSharesMethod"] = "SOURCE_DIRECT"
             elif stock_info["totalShares"] > 0:
-                stock_info["floatingShares"] = round(stock_info["totalShares"] * found_rate / 100)
+                stock_info["floatingShares"] = round(
+                    stock_info["totalShares"] * found_rate / 100
+                )
                 stock_info["floatingSharesMethod"] = "TOTAL_SHARES_X_RATE"
         else:
-            stock_info["freeFloatStatus"] = "REQUEST_ERROR" if str(found_source).startswith("REQUEST_ERROR") else "UNAVAILABLE"
+            stock_info["freeFloatStatus"] = (
+                "REQUEST_ERROR" if str(found_source).startswith("REQUEST_ERROR") else "UNAVAILABLE"
+            )
             stock_info["freeFloatSource"] = found_source
             stock_info["freeFloatUrl"] = found_url
     except Exception as e:
         stock_info["freeFloatStatus"] = "ERROR"
         stock_info["freeFloatSource"] = f"{e.__class__.__name__}: {e}"
+        print(f"[{ticker}] 유동비율 수집 오류: {e}")
 
+    # 기존 네이버 HTML 백업은 목표주가/배당/PER/PBR에만 사용한다.
+    # 현재 finance.naver.com 구형 주소는 새 증권 페이지로 이동하므로 유동비율 파싱에는 쓰지 않는다.
+    try:
+        naver_html_response = session.get(
+            f"https://finance.naver.com/item/main.naver?code={ticker}",
+            timeout=10,
+            allow_redirects=True,
+        )
+        html = naver_html_response.text
+
+        if stock_info["targetPrice"] == "-":
+            idx = html.find("목표주가")
+            if idx != -1:
+                nums = re.findall(r"[\d,]{4,}", html[idx:idx + 200])
+                for n in nums:
+                    clean_n = n.replace(",", "").strip()
+                    if clean_n.isdigit() and int(clean_n) > 0:
+                        stock_info["targetPrice"] = f"{int(clean_n):,}"
+                        break
+
+        if stock_info["dividend"] == "-":
+            idx = html.find("배당수익률")
+            if idx != -1:
+                nums = re.findall(r">\s*([\d.]+)\s*<", html[idx:idx + 200])
+                for n in nums:
+                    if n.replace(".", "", 1).isdigit():
+                        stock_info["dividend"] = n + "%"
+                        break
+
+        if stock_info["per"] == "-":
+            idx = html.find("PER")
+            if idx != -1:
+                match = re.search(r"<em[^>]*>([\d.]+)</em>", html[idx:idx + 200])
+                if match:
+                    stock_info["per"] = match.group(1)
+
+        if stock_info["pbr"] == "-":
+            idx = html.find("PBR")
+            if idx != -1:
+                match = re.search(r"<em[^>]*>([\d.]+)</em>", html[idx:idx + 200])
+                if match:
+                    stock_info["pbr"] = match.group(1)
+    except Exception as e:
+        print(f"[{ticker}] 네이버 보조 HTML 요청 실패: {e}")
+
+    # 재무제표 
     try:
         fin_info = res_fin.get("financeInfo", {})
         if fin_info and "trTitleList" in fin_info and "rowList" in fin_info:
@@ -584,7 +754,8 @@ def fetch_stock_data(name, ticker):
             
             def get_fin_valid(keyword):
                 for row in r_list:
-                    if keyword in row.get("title", ""): return [str(row.get("columns", {}).get(k, {}).get("value", "-")) for k in keys]
+                    if keyword in row.get("title", ""):
+                        return [str(row.get("columns", {}).get(k, {}).get("value", "-")) for k in keys]
                 return ["-"] * len(keys)
 
             stock_info["finance"]["revs"] = get_fin_valid("매출액")
@@ -595,6 +766,7 @@ def fetch_stock_data(name, ticker):
             stock_info["finance"]["epss"] = get_fin_valid("EPS")
     except: pass
 
+    # PEG 계산
     try:
         target_per = stock_info["fwdPer"] if stock_info["fwdPer"] != "-" else stock_info["per"]
         per_float = float(str(target_per).replace(',', ''))
@@ -616,6 +788,7 @@ def fetch_stock_data(name, ticker):
             else: stock_info["pegDesc"] = "적자지속/흑자전환"
     except: pass
 
+    # [보조 계산] 네이버 API에서 총주식수를 못 받았을 때 시가총액/현재가로 근사
     if stock_info["totalShares"] == 0 and stock_info["marketCap"] != "-" and stock_info["rawPrice"] > 0:
         try:
             mc_str = stock_info["marketCap"].replace(',', '').replace(' ', '')
@@ -624,63 +797,73 @@ def fetch_stock_data(name, ticker):
                 parts = mc_str.split('조')
                 mc_won += int(parts[0]) * 1000000000000
                 if '억' in parts[1]: mc_won += int(parts[1].replace('억', '')) * 100000000
-            elif '억' in mc_str: mc_won += int(mc_str.replace('억', '')) * 100000000
+            elif '억' in mc_str:
+                mc_won += int(mc_str.replace('억', '')) * 100000000
             
             if mc_won > 0:
                 stock_info["totalShares"] = round(mc_won / stock_info["rawPrice"])
                 if stock_info["freeFloatRate"] != "-":
                     fr_rate = float(stock_info["freeFloatRate"].replace("%", ""))
-                    stock_info["floatingShares"] = round(stock_info["totalShares"] * fr_rate / 100)
-        except: pass
+                    stock_info["floatingShares"] = round(
+                        stock_info["totalShares"] * fr_rate / 100
+                    )
+        except Exception as e:
+            print(f"[{ticker}] 역산 실패: {e}")
 
     # =========================================================================
-    # 🌟 완벽 디버깅 버전 수급 API 연동 (에러 무시하고 강제 데이터 삽입 방지)
+    # 🌟 [최종 완벽 해결] 2026년 네이버 최신 수급 API 주소 반영 (/trend)
     # =========================================================================
     try:
-        # 네이버 모바일 API 통신 시도
-        api_url = f"https://m.stock.naver.com/api/stock/{ticker}/trend?page=1&pageSize=250"
+        stock_info["foreignIncDays"] = 0
+        stock_info["foreignNetBuy"] = 0
+        stock_info["prevForeignRate"] = "-"
+        
+        # 🔥 핵심 원인 해결: 폐기된 investor/trend 주소를 최신 trend 주소로 변경
+        api_url = f"https://m.stock.naver.com/api/stock/{ticker}/trend?page=1&pageSize=15"
         api_res = session.get(api_url, timeout=5)
         
+        # 응답이 정상(200)일 때만 데이터 파싱
         if api_res.status_code == 200:
             res_json = api_res.json()
             items = res_json if isinstance(res_json, list) else res_json.get("items", [])
             
             if len(items) >= 2:
-                foreign_history_temp = []
+                # 1. 오늘(가장 최근) 데이터: 순매수 수량 & 소진율
+                today = items[0]
+                t_buy = str(today.get("foreignerPureBuyQuant", "0")).replace(",", "").replace("+", "")
+                t_rate = str(today.get("foreignerHoldRatio", ""))
                 
-                for i, row in enumerate(items):
-                    val = str(row.get("foreignerPureBuyQuant", "0")).replace(",", "").replace("+", "")
-                    buy_quant = int(val) if val.replace("-", "").isdigit() else 0
-                    foreign_history_temp.append(buy_quant)
+                if t_buy.replace("-", "").isdigit():
+                    stock_info["foreignNetBuy"] = int(t_buy)
+                if t_rate:
+                    stock_info["foreignRate"] = t_rate
                     
-                    if i == 0:
-                        stock_info["foreignNetBuy"] = buy_quant
-                        stock_info["foreignRate"] = str(row.get("foreignerHoldRatio", ""))
-                    
-                    elif i == 1:
-                        stock_info["prevForeignRate"] = str(row.get("foreignerHoldRatio", ""))
-                        p_vol = str(row.get("accumulatedTradingVolume", "")).replace(",", "").replace("+", "")
-                        if p_vol and p_vol.isdigit():
-                            stock_info["prevVolume"] = int(p_vol)
+                # 2. 어제(직전 거래일) 데이터: 증감 계산을 위한 전일 소진율
+                prev = items[1]
+                p_rate = str(prev.get("foreignerHoldRatio", ""))
+                if p_rate:
+                    stock_info["prevForeignRate"] = p_rate
+
+                # 🌟 여기에 전일 거래량(prevVolume) 추출 로직 추가
+                p_vol = str(prev.get("accumulatedTradingVolume", "")).replace(",", "").replace("+", "")
+                if p_vol and p_vol.isdigit():
+                    stock_info["prevVolume"] = int(p_vol)
                 
-                # 순매수 기록을 역순(과거->현재)으로 변경하여 저장
-                stock_info["foreignBuyHistory"] = foreign_history_temp[::-1]
-                
-                # 연속 순매수 일수 계산
+                # 3. 외국인 연속 순매수 일수 계산
                 consecutive = 0
-                for vol in foreign_history_temp:
-                    if vol > 0: consecutive += 1
-                    else: break
+                for row in items:
+                    val = str(row.get("foreignerPureBuyQuant", "0")).replace(",", "").replace("+", "")
+                    if val.replace("-", "").isdigit() and int(val) > 0:
+                        consecutive += 1
+                    else:
+                        break
                 stock_info["foreignIncDays"] = consecutive
         else:
-            print(f"[{ticker}] 네이버 API 통신 거절 (상태코드: {api_res.status_code}) - 깃허브 IP 차단 가능성")
-            
+            print(f"[{ticker}] 네이버 API 통신 거절 (상태코드: {api_res.status_code})")
+
     except Exception as e:
         print(f"[{ticker}] 수급 데이터 API 크롤링 에러: {e}")
-        
-    # 🌟 수급 배열이 정상적으로 만들어졌을 때만 1년치 차트를 생성
-    if "foreignBuyHistory" in stock_info and len(stock_info["foreignBuyHistory"]) > 0:
-        generate_foreign_trend_chart(ticker, closes, stock_info["foreignBuyHistory"], name)
+    # =========================================================================
 
     return ticker, stock_info
 
@@ -690,6 +873,7 @@ if __name__ == "__main__":
     print(f"🚀 총 {len(TARGET_STOCKS)}개 주식 데이터 초고속 수집 및 퀀트 지표(MA, RSI, MACD, 주식수) 연산 시작...")
     start_time = time.time()
     
+    # KRX 호출 없이 종목별 API/보조 계산으로 주식수 정보를 수집합니다.
     with ThreadPoolExecutor(max_workers=10) as executor:
         futures = {executor.submit(fetch_stock_data, name, ticker): ticker for name, ticker in TARGET_STOCKS.items()}
         for future in futures:
@@ -699,21 +883,33 @@ if __name__ == "__main__":
     with open("quant_data.json", "w", encoding="utf-8") as f:
         json.dump(quant_data, f, ensure_ascii=False, indent=2)
 
+    # 유동비율 수집 현황 별도 저장(실제 수집/미수집 종목 확인용)
     float_rows = []
     for ticker, item in quant_data.items():
         float_rows.append({
-            "ticker": ticker, "name": item.get("name"), "totalShares": item.get("totalShares", 0),
-            "freeFloatRate": item.get("freeFloatRate", "-"), "floatingShares": item.get("floatingShares", 0),
-            "freeFloatStatus": item.get("freeFloatStatus", "UNKNOWN"), "freeFloatSource": item.get("freeFloatSource"),
-            "freeFloatUpdatedAt": item.get("freeFloatUpdatedAt"), "floatingSharesMethod": item.get("floatingSharesMethod"),
+            "ticker": ticker,
+            "name": item.get("name"),
+            "totalShares": item.get("totalShares", 0),
+            "freeFloatRate": item.get("freeFloatRate", "-"),
+            "floatingShares": item.get("floatingShares", 0),
+            "freeFloatStatus": item.get("freeFloatStatus", "UNKNOWN"),
+            "freeFloatSource": item.get("freeFloatSource"),
+            "freeFloatUpdatedAt": item.get("freeFloatUpdatedAt"),
+            "floatingSharesMethod": item.get("floatingSharesMethod"),
             "freeFloatUrl": item.get("freeFloatUrl"),
         })
-    pd.DataFrame(float_rows).to_csv("free_float_report.csv", index=False, encoding="utf-8-sig")
-    
+    pd.DataFrame(float_rows).to_csv(
+        "free_float_report.csv", index=False, encoding="utf-8-sig"
+    )
     ok_count = sum(1 for row in float_rows if row["freeFloatStatus"] == "OK")
     failed_count = len(float_rows) - ok_count
     print(f"📊 유동비율 실제 수집: {ok_count}/{len(float_rows)}개 (미수집/오류 {failed_count}개)")
-    print("📁 free_float_report.csv 및 quant_data.json 저장 완료")
+    print("📁 free_float_report.csv 저장 완료")
+    
+    failed_rows = [row for row in float_rows if row["freeFloatStatus"] != "OK"]
+    print(f"🔍 미수집/오류 종목 ({len(failed_rows)}개):")
+    for r in failed_rows:
+        print(f" - {r['ticker']} ({r['name']}) | status={r['freeFloatStatus']} | source={r['freeFloatSource']} | url={r['freeFloatUrl']}")
     
     end_time = time.time()
-    print(f"✅ 데이터 수집 및 연산 완료! (소요 시간: {end_time - start_time:.2f}초)")
+    print(f"✅ 데이터 수집 및 연산 완료! (소요 시간: {end_time - start_time:.2f}초) quant_data.json 저장됨.")
