@@ -341,7 +341,8 @@
         <!-- ============================================================== -->
         <div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200 text-center">
             <h3 class="text-left text-sm font-bold text-slate-700 mb-2">🔍 개별 종목 퀀트 지표 & 매매 타점 상세 분석</h3>
-            <div class="max-w-4xl mx-auto flex flex-col md:flex-row gap-2 relative">
+            <!-- 👇 최대 너비 제한(max-w-4xl mx-auto)을 지워서 아래 박스와 똑같이 꽉 차게 만들었습니다. -->
+            <div class="flex flex-col md:flex-row gap-2 relative">
                 <div class="flex-1 relative flex">
                     <input type="text" id="tickerInput" oninput="showSuggestions()" onkeypress="if(event.key==='Enter') fetchDashboardData()" placeholder="기업명(예: 삼성전자) 또는 종목코드" class="border-2 border-blue-600 p-3 rounded-lg w-full text-base md:text-lg text-center font-medium focus:outline-none" autocomplete="off">
                     <div id="suggestionBox" class="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-300 rounded-lg shadow-xl hidden z-50 max-h-64 overflow-y-auto text-left"></div>
