@@ -339,10 +339,10 @@
         <!-- ============================================================== -->
         <!-- 🔍 2. 개별 종목 정밀 퀀트 분석기 -->
         <!-- ============================================================== -->
-        <div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200 text-center">
+        <!-- 🌟 1. 검색창 박스: max-w-4xl 등 너비 제한 클래스 모두 제거하여 꽉 차게 만듦 -->
+        <div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200 text-center w-full">
             <h3 class="text-left text-sm font-bold text-slate-700 mb-2">🔍 개별 종목 퀀트 지표 & 매매 타점 상세 분석</h3>
-            <!-- 👇 최대 너비 제한(max-w-4xl mx-auto)을 지워서 아래 박스와 똑같이 꽉 차게 만들었습니다. -->
-            <div class="flex flex-col md:flex-row gap-2 relative">
+            <div class="flex flex-col md:flex-row gap-2 relative w-full">
                 <div class="flex-1 relative flex">
                     <input type="text" id="tickerInput" oninput="showSuggestions()" onkeypress="if(event.key==='Enter') fetchDashboardData()" placeholder="기업명(예: 삼성전자) 또는 종목코드" class="border-2 border-blue-600 p-3 rounded-lg w-full text-base md:text-lg text-center font-medium focus:outline-none" autocomplete="off">
                     <div id="suggestionBox" class="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-300 rounded-lg shadow-xl hidden z-50 max-h-64 overflow-y-auto text-left"></div>
@@ -357,8 +357,8 @@
             </div>
         </div>
 
-        <!-- 👇 바깥쪽 div에 최대 너비(max-w-4xl)와 가운데 정렬(mx-auto)을 추가하여 위쪽 박스와 폭을 맞춤 -->
-        <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200 max-w-4xl mx-auto w-full">
+        <!-- 🌟 2. 퀵 선택 박스: 이전 답변에서 잘못 추가했던 max-w-4xl mx-auto를 다시 제거하여 꽉 차게 복구 -->
+        <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200 w-full">
             <details class="group" open>
                 <summary class="flex justify-between items-center font-bold text-slate-800 cursor-pointer list-none focus:outline-none">
                     <span class="flex items-center gap-2">📂 퀀트 모니터링 종목 퀵 선택</span>
