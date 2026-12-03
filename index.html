@@ -2136,13 +2136,17 @@
 
                 html += `<tr class="hover:bg-amber-50/30 transition border-b">
                     ${sectorTdHtml}
-                    <td class="p-2 text-left align-middle whitespace-nowrap">
-                        <button onclick="selectCompany('${item.corpName}', '${item.ticker}')" class="font-bold text-slate-800 hover:text-amber-600 text-left underline underline-offset-2 block">${item.corpName}</button>
-                        <div class="flex flex-wrap items-center gap-1 mt-1">
-                            <span class="text-[10px] font-mono text-slate-400 bg-slate-50 px-1 rounded border border-slate-100 inline-block">${item.ticker}</span>
+                    <td class="p-2 text-left align-middle min-w-[160px] max-w-[240px]">
+                        <!-- 🌟 1. 종목명과 종목코드를 한 줄로 묶어 깔끔하게 배치 -->
+                        <div class="flex items-center gap-1.5 mb-1.5">
+                            <button onclick="selectCompany('${item.corpName}', '${item.ticker}')" class="text-[13px] font-bold text-slate-800 hover:text-indigo-600 text-left underline underline-offset-2 whitespace-nowrap">${item.corpName}</button>
+                            <span class="text-[10px] font-mono text-slate-500 bg-slate-100 border border-slate-200 px-1 rounded">${item.ticker}</span>
+                        </div>
+                        <!-- 🌟 2. 뱃지들은 폰트 크기를 살짝 줄이고 아래쪽에 태그처럼 정렬 -->
+                        <div class="flex flex-wrap gap-1">
                             ${(item._upwardSignals && item._upwardSignals.length > 0) 
-                                ? item._upwardSignals.map(sig => `<span class="text-[10px] font-extrabold px-1.5 py-0.5 rounded border ${sig.cls}">${sig.text}</span>`).join('') 
-                                : ''}
+                                ? item._upwardSignals.map(sig => `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded border ${sig.cls} whitespace-nowrap">${sig.text}</span>`).join('') 
+                                : `<span class="text-[9px] text-slate-400 px-1">특이 패턴 없음</span>`}
                         </div>
                     </td>
                     <td class="p-2 text-right align-middle whitespace-nowrap">
