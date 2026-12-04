@@ -308,29 +308,41 @@ def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, p
             bbox=dict(boxstyle='round,pad=0.3', facecolor=badge_bg, edgecolor=badge_ec))
             
     # =========================================================================
-    # 🌟 [추가] 알고리즘 기반 매수 / 익절 / 손절 타점 가로선 및 텍스트 표시
+    # 🌟 [최종 수정] 승률 극대화 2분할 익절 및 개미털기 방어 손절 로직
     # =========================================================================
     try:
         current_p = c_arr[-1]
         recent_high = max(h_arr[-20:])
-        recent_low = min(l_arr[-20:])
         ma20_p = ma20_list[-1] if 'ma20_list' in locals() else current_p
         ma60_p = ma60_list[-1] if 'ma60_list' in locals() else current_p
 
-        # 1. 익절 타점 (최근 20일 전고점 또는 현재가 +5%)
-        profit_price = recent_high if recent_high > current_p else current_p * 1.05
-        # 2. 매수 타점 (20일선 지지 또는 최근 저점)
-        buy_price = ma20_p if current_p > ma20_p else recent_low
-        # 3. 손절 타점 (60일선 이탈 또는 전저점 이탈)
-        loss_price = min(recent_low, ma60_p) if min(recent_low, ma60_p) < buy_price else buy_price * 0.95
+        # 1. 매수 타점: 급등주는 최근 5일 저점(눌림목), 일반주는 20일선
+        if current_p > ma20_p * 1.05:
+            buy_price = min(l_arr[-5:])
+        else:
+            buy_price = ma20_p
+            
+        # 2. 익절 타점 (리스크 방어를 위해 1차/2차로 분할)
+        profit_1 = recent_high  # [1차 익절]: 일단 전고점에서 절반 팔아서 수익 확보 (쌍봉 하락 방어)
+        if recent_high < current_p * 1.07:
+            profit_2 = current_p * 1.15  # [2차 익절]: 돌파 성공 시 나머지 절반으로 크게 먹기 (+15%)
+        else:
+            profit_2 = recent_high * 1.10
+            
+        # 3. 손절 타점: 세력의 '개미털기' 꼬리에 털리지 않도록 -7%로 여유를 둠
+        loss_price = buy_price * 0.93  
+        if loss_price < ma60_p:  # 단, 60일선이 더 밑에 있다면 거기를 최종 마지노선으로 활용
+            loss_price = ma60_p
 
-        # 가로선 긋기 (점선)
-        ax.axhline(y=profit_price, color='#ec4899', linestyle='--', linewidth=1.5, alpha=0.8) # 핑크(익절)
+        # 가로선 긋기 (점선) - 익절선이 2개로 그려집니다
+        ax.axhline(y=profit_2, color='#ec4899', linestyle='--', linewidth=1.5, alpha=0.8) # 핑크(2차 익절)
+        ax.axhline(y=profit_1, color='#d946ef', linestyle='--', linewidth=1.5, alpha=0.8) # 보라(1차 익절)
         ax.axhline(y=buy_price, color='#f97316', linestyle='--', linewidth=1.5, alpha=0.8)   # 주황(매수)
         ax.axhline(y=loss_price, color='#3b82f6', linestyle=':', linewidth=1.5, alpha=0.8)    # 파랑(손절)
 
         # 우측 끝에 텍스트 가격 표시
-        ax.text(n, profit_price, f' 익절 {int(profit_price):,}원', color='#ec4899', fontsize=9, va='center', fontweight='bold')
+        ax.text(n, profit_2, f' 2차익절 {int(profit_2):,}원', color='#ec4899', fontsize=9, va='center', fontweight='bold')
+        ax.text(n, profit_1, f' 1차익절 {int(profit_1):,}원', color='#d946ef', fontsize=9, va='center', fontweight='bold')
         ax.text(n, buy_price, f' 매수 {int(buy_price):,}원', color='#f97316', fontsize=9, va='center', fontweight='bold')
         ax.text(n, loss_price, f' 손절 {int(loss_price):,}원', color='#3b82f6', fontsize=9, va='center', fontweight='bold')
     except Exception as e:
