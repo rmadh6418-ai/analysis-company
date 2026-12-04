@@ -12,6 +12,17 @@ import math  # 🌟 볼린저밴드 연산용 추가
 import os
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_agg import FigureCanvasAgg
+import matplotlib as mpl
+import platform
+
+# 🌟 [추가] 차트 한글 폰트 깨짐 방지 설정
+if platform.system() == 'Windows':
+    mpl.rcParams['font.family'] = 'Malgun Gothic'
+elif platform.system() == 'Darwin': # Mac
+    mpl.rcParams['font.family'] = 'AppleGothic'
+else: # Linux (GitHub Actions 환경)
+    mpl.rcParams['font.family'] = 'NanumGothic'
+mpl.rcParams['axes.unicode_minus'] = False
 
 # ================= KOSPI 200 전체 종목 분류 ================= #
 KOSPI200_SECTORS = {
@@ -295,6 +306,37 @@ def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, p
     ax.text(0.02, 0.93, f"[{ticker}] {chart_title} ({state_en})", transform=ax.transAxes,
             fontsize=11, fontweight='bold', color=badge_fg,
             bbox=dict(boxstyle='round,pad=0.3', facecolor=badge_bg, edgecolor=badge_ec))
+            
+    # =========================================================================
+    # 🌟 [추가] 알고리즘 기반 매수 / 익절 / 손절 타점 가로선 및 텍스트 표시
+    # =========================================================================
+    try:
+        current_p = c_arr[-1]
+        recent_high = max(h_arr[-20:])
+        recent_low = min(l_arr[-20:])
+        ma20_p = ma20_list[-1] if 'ma20_list' in locals() else current_p
+        ma60_p = ma60_list[-1] if 'ma60_list' in locals() else current_p
+
+        # 1. 익절 타점 (최근 20일 전고점 또는 현재가 +5%)
+        profit_price = recent_high if recent_high > current_p else current_p * 1.05
+        # 2. 매수 타점 (20일선 지지 또는 최근 저점)
+        buy_price = ma20_p if current_p > ma20_p else recent_low
+        # 3. 손절 타점 (60일선 이탈 또는 전저점 이탈)
+        loss_price = min(recent_low, ma60_p) if min(recent_low, ma60_p) < buy_price else buy_price * 0.95
+
+        # 가로선 긋기 (점선)
+        ax.axhline(y=profit_price, color='#ec4899', linestyle='--', linewidth=1.5, alpha=0.8) # 핑크(익절)
+        ax.axhline(y=buy_price, color='#f97316', linestyle='--', linewidth=1.5, alpha=0.8)   # 주황(매수)
+        ax.axhline(y=loss_price, color='#3b82f6', linestyle=':', linewidth=1.5, alpha=0.8)    # 파랑(손절)
+
+        # 우측 끝에 텍스트 가격 표시
+        ax.text(n, profit_price, f' 익절 {int(profit_price):,}원', color='#ec4899', fontsize=9, va='center', fontweight='bold')
+        ax.text(n, buy_price, f' 매수 {int(buy_price):,}원', color='#f97316', fontsize=9, va='center', fontweight='bold')
+        ax.text(n, loss_price, f' 손절 {int(loss_price):,}원', color='#3b82f6', fontsize=9, va='center', fontweight='bold')
+    except Exception as e:
+        print(f"[{ticker}] 타점 작도 중 오류: {e}")
+    # =========================================================================
+
     ax.legend(loc='lower left', fontsize=8.5, framealpha=0.9)
 
     fig.tight_layout()
