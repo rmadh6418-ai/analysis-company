@@ -1346,20 +1346,26 @@
             const ticker = lastFetchedData.ticker;
             const corpName = lastFetchedData.corpName;
             
-            // 현재 AI가 분석한 타점 데이터 가져오기
-            const buyPrice = aiParsedStrategy['aiBuyDown1']?.price || (parseInt(String(lastFetchedData.price).replace(/,/g, '')) || 0);
+            // 🌟 1. 매수가 직접 입력받기 (취소 시 기록 중단)
+            const aiBuyPrice = aiParsedStrategy['aiBuyDown1']?.price || (parseInt(String(lastFetchedData.price).replace(/,/g, '')) || 0);
+            const userInput = prompt(`[${corpName}] 실제 매수(예정) 가격을 입력해주세요.\n(기본값은 AI 1차 매수 타점입니다)`, aiBuyPrice);
+            
+            if (userInput === null) return; // 취소 버튼 누르면 중단
+            const buyPrice = parseInt(userInput.replace(/,/g, '')) || aiBuyPrice;
+
             const profitPrice1 = aiParsedStrategy['aiSellProfit1']?.price || 0;
             const profitPrice2 = aiParsedStrategy['aiSellProfit2']?.price || 0;
             const lossPrice = aiParsedStrategy['aiSellLoss1']?.price || 0;
 
-            // 차트 패턴 분석 가져오기
             const qData = globalQuantData ? globalQuantData[ticker] : null;
             const pattern = qData && qData.chartPattern ? qData.chartPattern : "패턴 없음";
+            
+            // 🌟 2. 패턴 차트 이미지 주소 저장
+            const chartImageUrl = qData && qData.hasPatternChart ? `./charts/${ticker}.png?v=${Date.now()}` : "";
 
-            // 기록 일자 생성
             const today = new Date();
             const dateStr = `${today.getFullYear()}.${String(today.getMonth()+1).padStart(2, '0')}.${String(today.getDate()).padStart(2, '0')}`;
-            const id = Date.now().toString(); // 고유 ID
+            const id = Date.now().toString();
 
             const newRecord = {
                 id: id,
@@ -1370,15 +1376,16 @@
                 profitPrice1: profitPrice1,
                 profitPrice2: profitPrice2,
                 lossPrice: lossPrice,
-                pattern: pattern
+                pattern: pattern,
+                chartImageUrl: chartImageUrl // 🌟 이미지 주소 추가
             };
 
-            userTradingJournal.unshift(newRecord); // 가장 위에 추가
+            userTradingJournal.unshift(newRecord);
             saveTradingJournalToLocal();
             renderTradingJournalTable();
 
-            notifyUser(`📸 [${corpName}] 종목의 타점과 패턴이 매매일지에 기록되었습니다!`);
-            window.scrollTo({ top: 0, behavior: 'smooth' }); // 기록 후 위로 올려서 보여줌
+            notifyUser(`📸 [${corpName}] 타점과 차트가 매매일지에 기록되었습니다!`);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
         }
 
         function saveTradingJournalToLocal() {
@@ -1409,7 +1416,6 @@
                 let currentPrice = 0;
                 let currentPriceStr = '-';
                 
-                // 실시간 주가 반영
                 if (livePortfolioPrices[item.ticker]) {
                     currentPriceStr = livePortfolioPrices[item.ticker];
                     currentPrice = parseInt(currentPriceStr.replace(/,/g, '')) || 0;
@@ -1418,7 +1424,6 @@
                     currentPrice = parseInt(currentPriceStr.replace(/,/g, '')) || 0;
                 }
 
-                // 매수가 대비 현재 수익률 계산
                 let returnRate = 0;
                 let returnHtml = '-';
                 if (currentPrice > 0 && item.buyPrice > 0) {
@@ -1426,6 +1431,17 @@
                     const color = returnRate > 0 ? 'text-red-600' : (returnRate < 0 ? 'text-blue-600' : 'text-slate-700');
                     const sign = returnRate > 0 ? '+' : '';
                     returnHtml = `<span class="font-bold ${color}">${sign}${returnRate.toFixed(2)}%</span>`;
+                }
+
+                // 🌟 3. 표 안에 차트 썸네일 이미지(스냅샷) 보여주기
+                let imageHtml = '';
+                if (item.chartImageUrl) {
+                    imageHtml = `
+                    <div class="mt-1.5 relative z-10">
+                        <a href="${item.chartImageUrl}" target="_blank" title="새 탭에서 원본 차트 보기">
+                            <img src="${item.chartImageUrl}" alt="차트" class="h-10 border border-slate-300 rounded shadow-sm hover:scale-[2.5] hover:-translate-y-2 hover:translate-x-4 transition-transform origin-bottom-left cursor-zoom-in bg-white">
+                        </a>
+                    </div>`;
                 }
 
                 html += `
@@ -1445,8 +1461,9 @@
                     <td class="p-2 text-right whitespace-nowrap align-middle">
                         <div class="text-blue-700 font-bold text-[13px]">${item.lossPrice > 0 ? item.lossPrice.toLocaleString()+'원' : '-'}</div>
                     </td>
-                    <td class="p-2 text-left align-middle min-w-[120px] max-w-[200px]">
+                    <td class="p-2 text-left align-middle min-w-[150px] max-w-[200px]">
                         <span class="text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 px-1.5 py-0.5 rounded inline-block truncate max-w-full shadow-sm" title="${item.pattern}">${item.pattern}</span>
+                        ${imageHtml}
                     </td>
                     <td class="p-2 text-center whitespace-nowrap align-middle">
                         <button onclick="deleteTradingJournal('${item.id}', '${item.corpName}')" class="text-[11px] bg-slate-200 text-slate-600 hover:bg-rose-50 hover:text-rose-600 px-2 py-1 rounded transition font-bold border border-slate-300 hover:border-rose-200">매도 / 삭제</button>
