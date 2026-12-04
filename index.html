@@ -297,7 +297,7 @@
                     
                         <!-- 👇 패턴 다중 선택 체크박스 영역 👇 -->
                         <div class="flex flex-col gap-1.5 p-2 bg-white rounded border border-amber-200 shadow-sm">
-                            <div class="text-[11px] font-bold text-slate-500">✨ 패턴 및 지표 필터 (다중 선택 가능 - 선택 시 해당 조건이 모두 포함된 종목만 표시)</div>
+                            <div class="text-[11px] font-bold text-slate-500">✨ 패턴 및 지표 필터 (다중 선택 가능 - 선택 시 해당 조건이 1개라도 포함된 종목 표시)</div>
                             <div id="patternFilterCheckboxes" class="flex flex-wrap gap-1.5">
                                 <label class="flex items-center gap-1 cursor-pointer hover:bg-slate-50 px-1 rounded border border-transparent hover:border-slate-200"><input type="checkbox" value="역헤드앤숄더" onchange="renderWatchlistTable()" class="w-3 h-3"><span class="text-[11px] font-semibold text-rose-700">🚀역헤드앤숄더</span></label>
                                 <label class="flex items-center gap-1 cursor-pointer hover:bg-slate-50 px-1 rounded border border-transparent hover:border-slate-200"><input type="checkbox" value="컵앤핸들" onchange="renderWatchlistTable()" class="w-3 h-3"><span class="text-[11px] font-semibold text-rose-700">☕컵앤핸들</span></label>
@@ -1964,8 +1964,8 @@
                         }
                     }
                     
-                    // 선택된 모든 패턴이 해당 종목의 signals 배열에 포함되어 있는지 확인
-                    return requiredPatterns.every(pattern => signals.includes(pattern));
+                    // 선택된 패턴 중 1개라도 해당 종목의 signals 배열에 포함되어 있는지 확인 (OR 조건)
+                    return requiredPatterns.some(pattern => signals.includes(pattern));
                 });
             }
 
