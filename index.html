@@ -258,6 +258,41 @@
         </div>
 
         <!-- ============================================================== -->
+        <!-- 📝 1.2 나의 실전 매매 일지 (Trading Journal) -->
+        <!-- ============================================================== -->
+        <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200 mb-6">
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b pb-3 mb-3">
+                <div>
+                    <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2">
+                        <span>📝</span> 나의 실전 매매 일지 (Trading Journal)
+                    </h2>
+                    <p class="text-xs text-slate-500 mt-1">AI 분석을 통해 매수한 종목의 최초 진입 타점과 패턴 근거를 기록하고 관리합니다.</p>
+                </div>
+            </div>
+            
+            <div class="overflow-x-auto">
+                <table class="w-full text-sm border-collapse">
+                    <thead>
+                        <tr class="bg-slate-100 text-slate-700 text-xs">
+                            <th class="p-2 border text-center whitespace-nowrap w-24">매수 일자</th>
+                            <th class="p-2 border text-left whitespace-nowrap w-32">종목명</th>
+                            <th class="p-2 border text-right whitespace-nowrap">진입 매수가 <span class="font-normal text-slate-400">(현재 수익률)</span></th>
+                            <th class="p-2 border text-right whitespace-nowrap bg-rose-50 text-rose-800">목표 익절가 (1차/2차)</th>
+                            <th class="p-2 border text-right whitespace-nowrap bg-blue-50 text-blue-800">방어 손절가</th>
+                            <th class="p-2 border text-left whitespace-nowrap">매수 근거 (차트 패턴)</th>
+                            <th class="p-2 border text-center whitespace-nowrap w-20">관리</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tradingJournalTableBody">
+                        <tr>
+                            <td colspan="7" class="text-center p-4 text-xs text-slate-400">기록된 매매 일지가 없습니다. 분석 화면에서 타점을 기록해보세요.</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        
+        <!-- ============================================================== -->
         <!-- ⭐ 1.5. 관심종목 (Watchlist) 모니터링 영역 -->
         <!-- ============================================================== -->
         <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200">
@@ -531,11 +566,14 @@
             </div>
 
             <div>
-                <div class="flex flex-col xl:flex-row xl:items-center justify-between mb-3 gap-3">
+                <div class="flex flex-col xl:flex-row xl:items-center justify-between mb-3 gap-3 mt-4">
                     <h2 class="text-lg font-bold text-slate-800 border-l-4 border-amber-500 pl-3 flex items-center">
                         🎯 AI 실전 트레이딩 전략
                         <span id="strategyBase" class="ml-2 px-2 py-0.5 bg-amber-100 text-amber-800 text-xs rounded-full font-semibold"></span>
                     </h2>
+                    <button onclick="recordTradingJournal()" class="bg-indigo-600 text-white font-bold py-2 px-4 rounded-lg text-sm hover:bg-indigo-700 transition shadow-sm flex items-center justify-center gap-1">
+                        📸 이 타점으로 매매일지 기록
+                    </button>
                 </div>
                 
                 <div class="bg-white p-3 rounded-lg border shadow-sm mb-4">
@@ -891,7 +929,8 @@
         let myChart = null;
         let predChartObj = null;
         let aiParsedStrategy = {}; 
-        
+
+        let userTradingJournal = []; // 📝 매매일지 저장용 배열
         let userPortfolio = [];
         let selectedPortCode = '';
         let livePortfolioPrices = {};
@@ -1268,6 +1307,7 @@
                 const data = await res.json();
                 if (data && data.portfolio) { userPortfolio = data.portfolio; }
                 if (data && data.watchlist) { userWatchlist = data.watchlist; }
+                if (data && data.tradingJournal) { userTradingJournal = data.tradingJournal; }
                 if (data && data.standbyCash !== undefined) {
                     document.getElementById('portfolioStandbyCash').value = data.standbyCash;
                     updatePortfolioSummary();
@@ -1287,12 +1327,136 @@
             const data = { 
                 portfolio: userPortfolio, 
                 standbyCash: document.getElementById('portfolioStandbyCash').value || 0,
-                watchlist: userWatchlist 
+                watchlist: userWatchlist,
+                tradingJournal: userTradingJournal // 📝 구글시트로 전송
             };
             try { fetch(GAS_URL, { method: 'POST', body: JSON.stringify(data), headers: { 'Content-Type': 'text/plain;charset=utf-8' } }); } 
             catch(e) {}
         }
 
+        // ==============================================================
+        // 📝 매매 일지(Trading Journal) 관련 자바스크립트
+        // ==============================================================
+        function recordTradingJournal() {
+            if (!lastFetchedData || !lastFetchedData.ticker) {
+                notifyUser("먼저 종목을 분석한 뒤 기록해주세요.");
+                return;
+            }
+
+            const ticker = lastFetchedData.ticker;
+            const corpName = lastFetchedData.corpName;
+            
+            // 현재 AI가 분석한 타점 데이터 가져오기
+            const buyPrice = aiParsedStrategy['aiBuyDown1']?.price || (parseInt(String(lastFetchedData.price).replace(/,/g, '')) || 0);
+            const profitPrice1 = aiParsedStrategy['aiSellProfit1']?.price || 0;
+            const profitPrice2 = aiParsedStrategy['aiSellProfit2']?.price || 0;
+            const lossPrice = aiParsedStrategy['aiSellLoss1']?.price || 0;
+
+            // 차트 패턴 분석 가져오기
+            const qData = globalQuantData ? globalQuantData[ticker] : null;
+            const pattern = qData && qData.chartPattern ? qData.chartPattern : "패턴 없음";
+
+            // 기록 일자 생성
+            const today = new Date();
+            const dateStr = `${today.getFullYear()}.${String(today.getMonth()+1).padStart(2, '0')}.${String(today.getDate()).padStart(2, '0')}`;
+            const id = Date.now().toString(); // 고유 ID
+
+            const newRecord = {
+                id: id,
+                date: dateStr,
+                ticker: ticker,
+                corpName: corpName,
+                buyPrice: buyPrice,
+                profitPrice1: profitPrice1,
+                profitPrice2: profitPrice2,
+                lossPrice: lossPrice,
+                pattern: pattern
+            };
+
+            userTradingJournal.unshift(newRecord); // 가장 위에 추가
+            saveTradingJournalToLocal();
+            renderTradingJournalTable();
+
+            notifyUser(`📸 [${corpName}] 종목의 타점과 패턴이 매매일지에 기록되었습니다!`);
+            window.scrollTo({ top: 0, behavior: 'smooth' }); // 기록 후 위로 올려서 보여줌
+        }
+
+        function saveTradingJournalToLocal() {
+            try { localStorage.setItem('userTradingJournalList', JSON.stringify(userTradingJournal)); } catch(e) {}
+            saveToGoogleCloud();
+        }
+
+        function deleteTradingJournal(id, corpName) {
+            if(confirm(`[${corpName}] 종목을 매도하셨습니까?\n매매 일지에서 삭제하시겠습니까?`)) {
+                userTradingJournal = userTradingJournal.filter(item => item.id !== id);
+                saveTradingJournalToLocal();
+                renderTradingJournalTable();
+                notifyUser(`✅ [${corpName}] 매매 기록이 정상적으로 삭제되었습니다.`);
+            }
+        }
+
+        function renderTradingJournalTable() {
+            const tbody = document.getElementById('tradingJournalTableBody');
+            if (!tbody) return;
+
+            if (userTradingJournal.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="7" class="text-center p-4 text-xs text-slate-400">기록된 매매 일지가 없습니다. 종목 분석 화면에서 [타점 기록] 버튼을 눌러보세요.</td></tr>`;
+                return;
+            }
+
+            let html = '';
+            userTradingJournal.forEach(item => {
+                let currentPrice = 0;
+                let currentPriceStr = '-';
+                
+                // 실시간 주가 반영
+                if (livePortfolioPrices[item.ticker]) {
+                    currentPriceStr = livePortfolioPrices[item.ticker];
+                    currentPrice = parseInt(currentPriceStr.replace(/,/g, '')) || 0;
+                } else if (globalQuantData && globalQuantData[item.ticker]) {
+                    currentPriceStr = String(globalQuantData[item.ticker].price);
+                    currentPrice = parseInt(currentPriceStr.replace(/,/g, '')) || 0;
+                }
+
+                // 매수가 대비 현재 수익률 계산
+                let returnRate = 0;
+                let returnHtml = '-';
+                if (currentPrice > 0 && item.buyPrice > 0) {
+                    returnRate = ((currentPrice - item.buyPrice) / item.buyPrice) * 100;
+                    const color = returnRate > 0 ? 'text-red-600' : (returnRate < 0 ? 'text-blue-600' : 'text-slate-700');
+                    const sign = returnRate > 0 ? '+' : '';
+                    returnHtml = `<span class="font-bold ${color}">${sign}${returnRate.toFixed(2)}%</span>`;
+                }
+
+                html += `
+                <tr class="hover:bg-slate-50 transition border-b">
+                    <td class="p-2 text-center text-[11px] font-bold text-slate-500 whitespace-nowrap align-middle">${item.date}</td>
+                    <td class="p-2 text-left font-bold text-slate-800 whitespace-nowrap align-middle">
+                        <button onclick="selectCompany('${item.corpName}', '${item.ticker}')" class="hover:text-indigo-600 underline underline-offset-2">${item.corpName}</button>
+                    </td>
+                    <td class="p-2 text-right whitespace-nowrap align-middle">
+                        <div class="font-extrabold text-slate-800 text-sm">${item.buyPrice.toLocaleString()}원</div>
+                        <div class="text-[11px] text-slate-500 mt-0.5">현재: ${currentPriceStr}원 (${returnHtml})</div>
+                    </td>
+                    <td class="p-2 text-right whitespace-nowrap align-middle">
+                        <div class="text-rose-700 font-bold text-[13px] mb-0.5">1차: ${item.profitPrice1 > 0 ? item.profitPrice1.toLocaleString()+'원' : '-'}</div>
+                        <div class="text-pink-600 font-bold text-[13px]">2차: ${item.profitPrice2 > 0 ? item.profitPrice2.toLocaleString()+'원' : '-'}</div>
+                    </td>
+                    <td class="p-2 text-right whitespace-nowrap align-middle">
+                        <div class="text-blue-700 font-bold text-[13px]">${item.lossPrice > 0 ? item.lossPrice.toLocaleString()+'원' : '-'}</div>
+                    </td>
+                    <td class="p-2 text-left align-middle min-w-[120px] max-w-[200px]">
+                        <span class="text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 px-1.5 py-0.5 rounded inline-block truncate max-w-full shadow-sm" title="${item.pattern}">${item.pattern}</span>
+                    </td>
+                    <td class="p-2 text-center whitespace-nowrap align-middle">
+                        <button onclick="deleteTradingJournal('${item.id}', '${item.corpName}')" class="text-[11px] bg-slate-200 text-slate-600 hover:bg-rose-50 hover:text-rose-600 px-2 py-1 rounded transition font-bold border border-slate-300 hover:border-rose-200">매도 / 삭제</button>
+                    </td>
+                </tr>
+                `;
+            });
+            tbody.innerHTML = html;
+        }
+        
         window.onload = async () => {
             let unlocked = false;
             try { unlocked = sessionStorage.getItem('aiQuantUnlocked') === 'true'; } catch(e) {}
