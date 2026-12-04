@@ -510,7 +510,7 @@ def fetch_stock_data(name, ticker):
                     elif upper_shadow1 >= body1 * 2.0 and lower_shadow1 <= body1 * 0.5:
                         pattern_str += "역망치형(양봉) " if c1 > o1 else "유성형(음봉) "
                 # =========================================================================
-                # 🌟 [정밀 타이트 + 예비돌파 분리] 10대 상승 패턴 검증 알고리즘
+                # 🌟 [정밀 타이트 + 예비돌파 분리 + 초기포착] 10대 상승 패턴 검증 알고리즘
                 # =========================================================================
                 if len(closes) >= 60 and len(volumes) >= 22:
                     try:
@@ -521,9 +521,7 @@ def fetch_stock_data(name, ticker):
                         
                         body1 = abs(c1 - o1)
                         upper_shadow1 = h1 - max(o1, c1)
-                        # 돌파완료용 캔들: 양봉 또는 전일 대비 상승 + 피뢰침 억제
                         is_valid_candle = ((c1 >= o1) or (c1 >= closes[-2])) and (upper_shadow1 <= max(body1, c1 * 0.01) * 1.3)
-                        # 돌파임박용 캔들: 급락 음봉이 아니며 저항선 매물 출회(긴 윗꼬리)가 없는 상태
                         is_imminent_candle = (c1 >= o1 * 0.99) and (upper_shadow1 <= max(body1, c1 * 0.01) * 1.2)
                         
                         ma5_val = sum(closes[-5:]) / 5
@@ -533,27 +531,37 @@ def fetch_stock_data(name, ticker):
                         span_b = (max(highs[-52:]) + min(lows[-52:])) / 2
                         cloud_top = max(span_a, span_b)
 
-                        # 🌟 [수정] 돌파완료 / 돌파임박 / "초기포착" 판별 헬퍼 함수
+                        # 🌟 돌파완료 / 돌파임박 / "초기포착" 판별 헬퍼 함수
                         def eval_breakout_state(res_price, brk_min, brk_max, min_vol, imm_min, current_support=None):
-                            if res_price <= 0:
-                                return ""
-                            # 1. 돌파 완료 (저항선 뚫음)
+                            if res_price <= 0: return ""
                             if res_price * brk_min <= c1 <= res_price * brk_max and is_valid_candle and vol_ratio >= min_vol:
                                 return "돌파완료"
-                            # 2. 돌파 임박 (저항선 바짝 밑까지 옴)
                             if res_price * imm_min <= c1 < res_price * brk_min and c1 > ma5_val and c1 > ma20_val and is_imminent_candle:
                                 return "돌파임박"
-                            # 3. 🌟 초기 포착: 지지선(오른쪽 어깨, 눌림목 등) 부근에서 양봉으로 반등할 때 선취매!
                             if current_support and (current_support * 0.98 <= c1 <= current_support * 1.04) and c1 >= o1:
                                 return "초기포착"
                             return ""
+
+                        def find_pivots(prices, window=3):
+                            pks, trs = [], []
+                            for i in range(window, len(prices) - window):
+                                is_pk, is_tr = True, True
+                                for j in range(1, window + 1):
+                                    if prices[i] < prices[i-j] or prices[i] < prices[i+j]: is_pk = False
+                                    if prices[i] > prices[i-j] or prices[i] > prices[i+j]: is_tr = False
+                                if is_pk:
+                                    if not pks or (i - pks[-1][0] >= window): pks.append((i, prices[i]))
+                                    elif prices[i] > pks[-1][1]: pks[-1] = (i, prices[i])
+                                if is_tr:
+                                    if not trs or (i - trs[-1][0] >= window): trs.append((i, prices[i]))
+                                    elif prices[i] < trs[-1][1]: trs[-1] = (i, prices[i])
+                            return pks, trs
 
                         peaks, troughs = find_pivots(closes, 3)
                         offset_60 = len(closes) - 60
                         rp = [p for p in peaks if p[0] >= offset_60]
                         rt = [t for t in troughs if t[0] >= offset_60]
 
-                        # [그룹 A: 중기 바닥·추세 전환 패턴]
                         macro_pattern, macro_state = "", ""
                         if len(rt) >= 3 and len(rp) >= 2:
                             t1, t2, t3 = rt[-3][1], rt[-2][1], rt[-1][1]
@@ -583,7 +591,6 @@ def fetch_stock_data(name, ticker):
                                 st = eval_breakout_state(neckline_round, 0.985, 1.06, 1.15, 0.96, current_support=min_60)
                                 if st: macro_pattern, macro_state = "원형 바닥", st
 
-                        # [그룹 B: 단기 수렴·돌파·급반등 패턴]
                         micro_pattern, micro_state = "", ""
                         if len(rp) >= 2 and len(rt) >= 2:
                             p1, p2 = rp[-2][1], rp[-1][1]
@@ -607,12 +614,11 @@ def fetch_stock_data(name, ticker):
                             if pole_height >= pole_start * 0.12 and 0 < (pole_top - flag_low) <= (pole_height * 0.45):
                                 sub_name = "불 페넌트" if (highs[-2] <= highs[-5] * 1.015 and lows[-2] >= lows[-5] * 0.985) else "불 플래그"
                                 if pole_top * 0.98 <= c1 <= pole_top * 1.06 and is_valid_candle:
-                                    micro_pattern, micro_state = sub_name, "돌파완료"
+                                    micro_pattern, micro_state = "돌파완료"
                                 elif pole_top * 0.955 <= c1 < pole_top * 0.98 and c1 > ma5_val and c1 > ma20_val and is_imminent_candle:
-                                    micro_pattern, micro_state = sub_name, "돌파임박"
-                                # 🌟 불플래그 깃발 하단에서 양봉 반등 시 초기 선취매!
+                                    micro_pattern, micro_state = "돌파임박"
                                 elif (flag_low * 0.98 <= c1 <= flag_low * 1.04) and c1 >= o1:
-                                    micro_pattern, micro_state = sub_name, "초기포착"
+                                    micro_pattern, micro_state = "초기포착"
 
                         if not micro_pattern:
                             recent_15 = closes[-15:]
@@ -630,22 +636,30 @@ def fetch_stock_data(name, ticker):
                         if macro_pattern: candidates.append((macro_pattern, macro_state))
                         if micro_pattern: candidates.append((micro_pattern, micro_state))
 
+                        # 🌟 [복구 핵심] 기본 캔들 패턴(적삼병 등)과 10대 패턴을 안전하게 병합
+                        final_pattern = pattern_str 
                         if candidates:
-                            # 돌파완료 > 초기포착 > 돌파임박 순서로 대표 상태 결정
                             overall_state = "돌파완료" if any(st == "돌파완료" for _, st in candidates) else ("초기포착" if any(st == "초기포착" for _, st in candidates) else "돌파임박")
                             pattern_names = " ".join([p for p, _ in candidates])
-                            final_pattern = f"{overall_state} {pattern_names}"
+                            final_pattern += f" {overall_state} {pattern_names}"
                             if c1 > cloud_top: final_pattern += " 구름대돌파"
                             
+                            stock_info["chartPattern"] = final_pattern.strip()
+                            stock_info["hasPatternChart"] = True
+                            
+                            # 🌟 [복구 핵심] 패턴 차트 이미지 생성 함수 재호출!
                             confirmed_list = [p for p, st in candidates if st == overall_state]
                             primary_p = confirmed_list[0] if confirmed_list else candidates[0][0]
-                            
-                            stock_info["chartPattern"] = final_pattern
-                            stock_info["hasPatternChart"] = True
                             generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, primary_p, overall_state)
+                        else:
+                            # 10대 패턴이 없어도 기본 캔들 패턴은 UI로 전송
+                            stock_info["chartPattern"] = final_pattern.strip() if final_pattern.strip() else "특이 캔들 없음"
 
                     except Exception as loop_e:
                         print(f"[{ticker}] 패턴 연산 에러: {loop_e}")
+                else:
+                    # 상장된 지 60일이 안 된 신규 상장주 등의 경우 기본 캔들 패턴만 전송
+                    stock_info["chartPattern"] = pattern_str.strip() if pattern_str.strip() else "특이 캔들 없음"
                 # =========================================================================
                     
                     # 🌟 10대 패턴이 포함된 경우에만 작도 차트 이미지 생성
