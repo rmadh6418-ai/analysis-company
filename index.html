@@ -2382,7 +2382,21 @@
                 const fChangeHtml = `<div class="flex-1 text-center text-[10px] font-extrabold px-1 py-0.5 rounded border ${fColor} whitespace-nowrap">${fArrow}${fChange.toFixed(2)}%p</div>`;
                 const fAmountHtml = `<div class="flex-1 text-center text-[10px] font-extrabold px-1 py-0.5 rounded border ${amtColor} whitespace-nowrap" title="외국인 순매수액">${amtSign}${netValueEok.toLocaleString()}억</div>`;
                 
-                let foreignHtml = `${fRateStr}<div class="flex justify-center items-center gap-1 mt-1 w-full max-w-[130px] mx-auto">${fChangeHtml}${fAmountHtml}</div>${fireBadge}`;
+                // 👇 🌟 추가: 1년 최고/최저 소진율 뱃지 표시 로직 👇
+                let fMax = '-';
+                let fMin = '-';
+                if (globalQuantData && globalQuantData[item.ticker]) {
+                    if (globalQuantData[item.ticker].foreignMax && globalQuantData[item.ticker].foreignMax !== "-") {
+                        fMax = parseFloat(globalQuantData[item.ticker].foreignMax).toFixed(2);
+                    }
+                    if (globalQuantData[item.ticker].foreignMin && globalQuantData[item.ticker].foreignMin !== "-") {
+                        fMin = parseFloat(globalQuantData[item.ticker].foreignMin).toFixed(2);
+                    }
+                }
+                let maxMinBadge = `<div class="text-[10px] font-bold text-slate-500 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 mt-1 whitespace-nowrap" title="1년(52주) 최고/최저 소진율"><span class="text-rose-600">고:${fMax}%</span> <span class="text-slate-300">|</span> <span class="text-blue-600">저:${fMin}%</span></div>`;
+                
+                // 🌟 뱃지를 foreignHtml 하단에 삽입
+                let foreignHtml = `${fRateStr}<div class="flex justify-center items-center gap-1 mt-1 w-full max-w-[130px] mx-auto">${fChangeHtml}${fAmountHtml}</div>${fireBadge}${maxMinBadge}`;
 
                 let perHtml = '<span class="text-slate-400">-</span>';
                 let pbrHtml = '<span class="text-slate-400">-</span>';
