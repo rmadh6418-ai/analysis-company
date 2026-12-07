@@ -364,6 +364,43 @@ def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, p
     fig.tight_layout()
     canvas.print_png(save_path)
 
+# ================= 1년(52주) 외국인 소진율 수집 전용 함수 ================= #
+def fetch_foreign_rate_1year(session, ticker):
+    foreign_rates = []
+    oldest = "-"
+    newest = "-"
+    
+    # 20개씩 12페이지 = 240일 (약 1년 영업일)
+    for p in range(1, 13):
+        url = f"https://m.stock.naver.com/api/stock/{ticker}/trend?page={p}&pageSize=20"
+        try:
+            # 🌟 스레드 10개가 동시 접속할 때 네이버 차단을 막는 핵심 방어막(0.1초 대기)
+            time.sleep(0.1)
+            res = session.get(url, timeout=3)
+            if res.status_code != 200:
+                break
+            
+            data = res.json()
+            items = data if isinstance(data, list) else data.get("items", [])
+            if not items:
+                break
+                
+            for row in items:
+                val = str(row.get("foreignerHoldRatio", ""))
+                biz_date = str(row.get("bizdate", ""))
+                if val and val.replace(".", "").isdigit():
+                    foreign_rates.append(float(val))
+                    if newest == "-":
+                        newest = biz_date
+                    oldest = biz_date
+        except Exception:
+            break # 에러 발생 시 멈추고 지금까지 수집한 데이터만 안전하게 반환
+
+    if foreign_rates:
+        return round(max(foreign_rates), 2), round(min(foreign_rates), 2), len(foreign_rates), oldest, newest
+    else:
+        return None, None, 0, "-", "-"
+
 # ================= 개별 종목 정보 수집 메인 함수 ================= #
 def fetch_stock_data(name, ticker):
     # 기술적 지표 저장 공간 확보 (새로 추가된 주식수 필드 포함)
@@ -862,16 +899,14 @@ def fetch_stock_data(name, ticker):
             print(f"[{ticker}] 역산 실패: {e}")
 
     # =========================================================================
-    # 🌟 [최종 완벽 해결] 2026년 네이버 최신 수급 API 주소 반영 (/trend)
+    # 🌟 [최종 완벽 해결] 당일 수급 복구 + 챗지피티 1년 최고/최저 로직 융합
     # =========================================================================
     try:
         stock_info["foreignIncDays"] = 0
         stock_info["foreignNetBuy"] = 0
         stock_info["prevForeignRate"] = "-"
-        stock_info["foreignMax"] = "-"  
-        stock_info["foreignMin"] = "-"  
         
-        # 1. 원래 완벽하게 나오던 핵심 데이터(15일치) 먼저 100% 확보 (절대 건드리지 않음)
+        # 1. 원래 잘 나오던 '당일 수급 및 증감률' 절대 방어선 (1페이지만 안전하게 호출)
         api_url = f"https://m.stock.naver.com/api/stock/{ticker}/trend?page=1&pageSize=15"
         api_res = session.get(api_url, timeout=5)
         
@@ -882,67 +917,51 @@ def fetch_stock_data(name, ticker):
             if len(items) >= 2:
                 today = items[0]
                 t_buy = str(today.get("foreignerPureBuyQuant", "0")).replace(",", "").replace("+", "")
-                t_rate = str(today.get("foreignerHoldRatio", ""))
-                
-                if t_buy.replace("-", "").isdigit():
+                if t_buy.replace("-", "").isdigit(): 
                     stock_info["foreignNetBuy"] = int(t_buy)
-                if t_rate:
+                    
+                t_rate = str(today.get("foreignerHoldRatio", ""))
+                if t_rate: 
                     stock_info["foreignRate"] = t_rate
                     
                 prev = items[1]
                 p_rate = str(prev.get("foreignerHoldRatio", ""))
-                if p_rate:
+                if p_rate: 
                     stock_info["prevForeignRate"] = p_rate
 
                 p_vol = str(prev.get("accumulatedTradingVolume", "")).replace(",", "").replace("+", "")
-                if p_vol and p_vol.isdigit():
+                if p_vol and p_vol.isdigit(): 
                     stock_info["prevVolume"] = int(p_vol)
                 
                 consecutive = 0
                 for row in items:
                     val = str(row.get("foreignerPureBuyQuant", "0")).replace(",", "").replace("+", "")
-                    if val.replace("-", "").isdigit() and int(val) > 0:
+                    if val.replace("-", "").isdigit() and int(val) > 0: 
                         consecutive += 1
-                    else:
+                    else: 
                         break
                 stock_info["foreignIncDays"] = consecutive
-
-                # 2. 🌟 [신규] 기존 데이터를 절대 깨뜨리지 않는 방어형 최고/최저 소진율 추출 로직
-                foreign_rates = []
-                try:
-                    # 네이버가 튕겨내지 않는 안전한 한계선(100일치)만 조심스럽게 추가 요청합니다.
-                    # 만약 이 요청이 막히더라도, 윗부분에서 구한 원래 데이터(증감, 순매수액)는 절대 타격받지 않습니다!
-                    api_url_mm = f"https://m.stock.naver.com/api/stock/{ticker}/trend?page=1&pageSize=100"
-                    api_res_mm = session.get(api_url_mm, timeout=3)
-                    if api_res_mm.status_code == 200:
-                        mm_json = api_res_mm.json()
-                        mm_items = mm_json if isinstance(mm_json, list) else mm_json.get("items", [])
-                        for row in mm_items:
-                            fr_val = str(row.get("foreignerHoldRatio", ""))
-                            if fr_val and fr_val.replace(".", "").isdigit():
-                                foreign_rates.append(float(fr_val))
-                except Exception:
-                    pass
-                
-                # 추가 요청이 네이버에 의해 막혔다면, 기존에 확보한 15일치 데이터라도 재활용하여 에러를 막습니다.
-                if not foreign_rates:
-                    for row in items:
-                        fr_val = str(row.get("foreignerHoldRatio", ""))
-                        if fr_val and fr_val.replace(".", "").isdigit():
-                            foreign_rates.append(float(fr_val))
-                
-                if foreign_rates:
-                    stock_info["foreignMax"] = round(max(foreign_rates), 2)
-                    stock_info["foreignMin"] = round(min(foreign_rates), 2)
-
-        else:
-            print(f"[{ticker}] 네이버 API 통신 거절 (상태코드: {api_res.status_code})")
-
     except Exception as e:
-        print(f"[{ticker}] 수급 데이터 API 크롤링 에러: {e}")
-    # =========================================================================
+        print(f"[{ticker}] 당일 수급 크롤링 에러: {e}")
 
-    return ticker, stock_info
+    # 2. 최근 1년 외국인 소진율 최고 / 최저 수집 (챗지피티 코드 반영)
+    try:
+        (
+            foreign_max,
+            foreign_min,
+            foreign_count,
+            foreign_oldest,
+            foreign_newest
+        ) = fetch_foreign_rate_1year(session, ticker)
+
+        stock_info["foreignMax"] = foreign_max if foreign_max is not None else "-"
+        stock_info["foreignMin"] = foreign_min if foreign_min is not None else "-"
+
+    except Exception as exc:
+        stock_info["foreignMax"] = "-"
+        stock_info["foreignMin"] = "-"
+        print(f"[{ticker}] 1년 소진율 계산 오류: {exc}")
+    # =========================================================================
 
 # ================= 스크립트 실행 진입점 ================= #
 if __name__ == "__main__":
