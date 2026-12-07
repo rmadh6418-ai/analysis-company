@@ -2382,24 +2382,7 @@
                 const fChangeHtml = `<div class="flex-1 text-center text-[10px] font-extrabold px-1 py-0.5 rounded border ${fColor} whitespace-nowrap">${fArrow}${fChange.toFixed(2)}%p</div>`;
                 const fAmountHtml = `<div class="flex-1 text-center text-[10px] font-extrabold px-1 py-0.5 rounded border ${amtColor} whitespace-nowrap" title="외국인 순매수액">${amtSign}${netValueEok.toLocaleString()}억</div>`;
                 
-                // 👇 🌟 추가: 최고/최저 소진율 뱃지 표시 로직 (NaN 에러 완벽 방지) 👇
-                let fMax = '-';
-                let fMin = '-';
-                if (globalQuantData && globalQuantData[item.ticker]) {
-                    let q = globalQuantData[item.ticker];
-                    if (q.foreignMax !== undefined && q.foreignMax !== "-") {
-                        let parsedMax = parseFloat(q.foreignMax);
-                        if (!isNaN(parsedMax)) fMax = parsedMax.toFixed(2);
-                    }
-                    if (q.foreignMin !== undefined && q.foreignMin !== "-") {
-                        let parsedMin = parseFloat(q.foreignMin);
-                        if (!isNaN(parsedMin)) fMin = parsedMin.toFixed(2);
-                    }
-                }
-                let maxMinBadge = `<div class="text-[10px] font-bold text-slate-500 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 mt-1 whitespace-nowrap" title="최고/최저 소진율"><span class="text-rose-600">고:${fMax}%</span> <span class="text-slate-300">|</span> <span class="text-blue-600">저:${fMin}%</span></div>`;
-                
-                // 🌟 뱃지를 foreignHtml 하단에 삽입
-                let foreignHtml = `${fRateStr}<div class="flex justify-center items-center gap-1 mt-1 w-full max-w-[130px] mx-auto">${fChangeHtml}${fAmountHtml}</div>${fireBadge}${maxMinBadge}`;
+                let foreignHtml = `${fRateStr}<div class="flex justify-center items-center gap-1 mt-1 w-full max-w-[130px] mx-auto">${fChangeHtml}${fAmountHtml}</div>${fireBadge}`;
 
                 let perHtml = '<span class="text-slate-400">-</span>';
                 let pbrHtml = '<span class="text-slate-400">-</span>';
@@ -2664,35 +2647,6 @@
                 foreignAmountEl.className = `flex-1 text-[11px] font-bold text-center px-1 py-0.5 rounded border ${fAmtColor} whitespace-nowrap`;
                 foreignAmountEl.innerHTML = fAmtStr;
             }
-
-            // 👇 1년 최고/최저 외국인 소진율 표시 로직 추가 (NaN 에러 방지) 👇
-            const f52wEl = document.getElementById('naverForeign52w');
-            if (f52wEl) {
-                let fMax = '-';
-                let fMin = '-';
-                if (globalQuantData && globalQuantData[data.ticker]) {
-                    let q = globalQuantData[data.ticker];
-                    if (q.foreignMax !== undefined && q.foreignMax !== "-") {
-                        let parsedMax = parseFloat(q.foreignMax);
-                        if (!isNaN(parsedMax)) fMax = parsedMax.toFixed(2);
-                    }
-                    if (q.foreignMin !== undefined && q.foreignMin !== "-") {
-                        let parsedMin = parseFloat(q.foreignMin);
-                        if (!isNaN(parsedMin)) fMin = parsedMin.toFixed(2);
-                    }
-                }
-                
-                if (fMax !== '-' && fMin !== '-') {
-                    f52wEl.innerHTML = `
-                        <span class="text-rose-600 font-extrabold" title="최고 소진율">고: ${fMax}%</span> 
-                        <span class="text-slate-300 font-light">|</span> 
-                        <span class="text-blue-600 font-extrabold" title="최저 소진율">저: ${fMin}%</span>
-                    `;
-                } else {
-                    f52wEl.innerHTML = `<span class="text-slate-400 font-normal">데이터 연동 대기중</span>`;
-                }
-            }
-            // 👆 추가 끝 👆
 
             document.getElementById('fnPer').textContent = data.per && data.per !== "-" ? `${data.per}배` : "N/A";
             document.getElementById('fnFwdPer').textContent = `12M Fwd PER: ${data.fwdPer && data.fwdPer !== "-" ? data.fwdPer + '배' : 'N/A'}`;
