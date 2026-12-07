@@ -868,9 +868,11 @@ def fetch_stock_data(name, ticker):
         stock_info["foreignIncDays"] = 0
         stock_info["foreignNetBuy"] = 0
         stock_info["prevForeignRate"] = "-"
+        stock_info["foreignMax"] = "-"  # 🌟 1년 최고 소진율
+        stock_info["foreignMin"] = "-"  # 🌟 1년 최저 소진율
         
-        # 🔥 핵심 원인 해결: 폐기된 investor/trend 주소를 최신 trend 주소로 변경
-        api_url = f"https://m.stock.naver.com/api/stock/{ticker}/trend?page=1&pageSize=15"
+        # 🔥 핵심 수정: pageSize를 250으로 늘려 1년(52주)치 영업일 데이터를 한 번에 가져옵니다!
+        api_url = f"https://m.stock.naver.com/api/stock/{ticker}/trend?page=1&pageSize=250"
         api_res = session.get(api_url, timeout=5)
         
         # 응답이 정상(200)일 때만 데이터 파싱
@@ -895,7 +897,7 @@ def fetch_stock_data(name, ticker):
                 if p_rate:
                     stock_info["prevForeignRate"] = p_rate
 
-                # 🌟 여기에 전일 거래량(prevVolume) 추출 로직 추가
+                # 🌟 전일 거래량(prevVolume) 추출 로직
                 p_vol = str(prev.get("accumulatedTradingVolume", "")).replace(",", "").replace("+", "")
                 if p_vol and p_vol.isdigit():
                     stock_info["prevVolume"] = int(p_vol)
@@ -909,6 +911,22 @@ def fetch_stock_data(name, ticker):
                     else:
                         break
                 stock_info["foreignIncDays"] = consecutive
+
+                # 👇 🌟 새로 추가된 1년(250일) 최고/최저 소진율 계산 로직 👇
+                foreign_rates = []
+                for row in items:
+                    fr_val = str(row.get("foreignerHoldRatio", ""))
+                    if fr_val:
+                        try:
+                            foreign_rates.append(float(fr_val))
+                        except ValueError:
+                            pass
+                
+                # 수집된 데이터가 있으면 Max, Min 값을 추출하여 저장
+                if foreign_rates:
+                    stock_info["foreignMax"] = max(foreign_rates)
+                    stock_info["foreignMin"] = min(foreign_rates)
+
         else:
             print(f"[{ticker}] 네이버 API 통신 거절 (상태코드: {api_res.status_code})")
 
