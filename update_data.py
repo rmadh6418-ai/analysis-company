@@ -868,67 +868,69 @@ def fetch_stock_data(name, ticker):
         stock_info["foreignIncDays"] = 0
         stock_info["foreignNetBuy"] = 0
         stock_info["prevForeignRate"] = "-"
-        stock_info["foreignMax"] = "-"  # 🌟 1년 최고 소진율
-        stock_info["foreignMin"] = "-"  # 🌟 1년 최저 소진율
+        stock_info["foreignMax"] = "-"  
+        stock_info["foreignMin"] = "-"  
         
-        # 🔥 핵심 수정: pageSize를 250으로 늘려 1년(52주)치 영업일 데이터를 한 번에 가져옵니다!
-        api_url = f"https://m.stock.naver.com/api/stock/{ticker}/trend?page=1&pageSize=250"
-        api_res = session.get(api_url, timeout=5)
+        # 🔥 에러 원인 해결: pageSize를 250으로 한 번에 부르면 네이버가 차단하므로,
+        # 안전하게 20개씩 13페이지(약 1년, 260영업일)를 반복 호출하여 합칩니다.
+        items = []
+        for p in range(1, 14):
+            api_url = f"https://m.stock.naver.com/api/stock/{ticker}/trend?page={p}&pageSize=20"
+            api_res = session.get(api_url, timeout=5)
+            if api_res.status_code == 200:
+                res_json = api_res.json()
+                page_items = res_json if isinstance(res_json, list) else res_json.get("items", [])
+                if not page_items: break
+                items.extend(page_items)
+            else:
+                break
         
-        # 응답이 정상(200)일 때만 데이터 파싱
-        if api_res.status_code == 200:
-            res_json = api_res.json()
-            items = res_json if isinstance(res_json, list) else res_json.get("items", [])
+        if len(items) >= 2:
+            # 1. 오늘(가장 최근) 데이터
+            today = items[0]
+            t_buy_raw = today.get("foreignPureBuyQuant") or today.get("foreignerPureBuyQuant") or "0"
+            t_buy = str(t_buy_raw).replace(",", "").replace("+", "")
+            t_rate = str(today.get("foreignerHoldRatio", ""))
             
-            if len(items) >= 2:
-                # 1. 오늘(가장 최근) 데이터: 순매수 수량 & 소진율
-                today = items[0]
-                t_buy = str(today.get("foreignerPureBuyQuant", "0")).replace(",", "").replace("+", "")
-                t_rate = str(today.get("foreignerHoldRatio", ""))
+            if t_buy.replace("-", "").isdigit():
+                stock_info["foreignNetBuy"] = int(t_buy)
+            if t_rate:
+                stock_info["foreignRate"] = t_rate
                 
-                if t_buy.replace("-", "").isdigit():
-                    stock_info["foreignNetBuy"] = int(t_buy)
-                if t_rate:
-                    stock_info["foreignRate"] = t_rate
-                    
-                # 2. 어제(직전 거래일) 데이터: 증감 계산을 위한 전일 소진율
-                prev = items[1]
-                p_rate = str(prev.get("foreignerHoldRatio", ""))
-                if p_rate:
-                    stock_info["prevForeignRate"] = p_rate
+            # 2. 어제(직전 거래일) 데이터
+            prev = items[1]
+            p_rate = str(prev.get("foreignerHoldRatio", ""))
+            if p_rate:
+                stock_info["prevForeignRate"] = p_rate
 
-                # 🌟 전일 거래량(prevVolume) 추출 로직
-                p_vol = str(prev.get("accumulatedTradingVolume", "")).replace(",", "").replace("+", "")
-                if p_vol and p_vol.isdigit():
-                    stock_info["prevVolume"] = int(p_vol)
-                
-                # 3. 외국인 연속 순매수 일수 계산
-                consecutive = 0
-                for row in items:
-                    val = str(row.get("foreignerPureBuyQuant", "0")).replace(",", "").replace("+", "")
-                    if val.replace("-", "").isdigit() and int(val) > 0:
-                        consecutive += 1
-                    else:
-                        break
-                stock_info["foreignIncDays"] = consecutive
+            p_vol = str(prev.get("accumulatedTradingVolume", "")).replace(",", "").replace("+", "")
+            if p_vol and p_vol.isdigit():
+                stock_info["prevVolume"] = int(p_vol)
+            
+            # 3. 외국인 연속 순매수 일수 계산
+            consecutive = 0
+            for row in items:
+                val_raw = row.get("foreignPureBuyQuant") or row.get("foreignerPureBuyQuant") or "0"
+                val = str(val_raw).replace(",", "").replace("+", "")
+                if val.replace("-", "").isdigit() and int(val) > 0:
+                    consecutive += 1
+                else:
+                    break
+            stock_info["foreignIncDays"] = consecutive
 
-                # 👇 🌟 새로 추가된 1년(250일) 최고/최저 소진율 계산 로직 👇
-                foreign_rates = []
-                for row in items:
-                    fr_val = str(row.get("foreignerHoldRatio", ""))
-                    if fr_val:
-                        try:
-                            foreign_rates.append(float(fr_val))
-                        except ValueError:
-                            pass
-                
-                # 수집된 데이터가 있으면 Max, Min 값을 추출하여 저장
-                if foreign_rates:
-                    stock_info["foreignMax"] = max(foreign_rates)
-                    stock_info["foreignMin"] = min(foreign_rates)
-
-        else:
-            print(f"[{ticker}] 네이버 API 통신 거절 (상태코드: {api_res.status_code})")
+            # 4. 1년(약 260일) 최고/최저 소진율 추출
+            foreign_rates = []
+            for row in items:
+                fr_val = str(row.get("foreignerHoldRatio", ""))
+                if fr_val:
+                    try:
+                        foreign_rates.append(float(fr_val))
+                    except ValueError:
+                        pass
+            
+            if foreign_rates:
+                stock_info["foreignMax"] = max(foreign_rates)
+                stock_info["foreignMin"] = min(foreign_rates)
 
     except Exception as e:
         print(f"[{ticker}] 수급 데이터 API 크롤링 에러: {e}")
