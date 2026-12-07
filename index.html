@@ -2382,18 +2382,21 @@
                 const fChangeHtml = `<div class="flex-1 text-center text-[10px] font-extrabold px-1 py-0.5 rounded border ${fColor} whitespace-nowrap">${fArrow}${fChange.toFixed(2)}%p</div>`;
                 const fAmountHtml = `<div class="flex-1 text-center text-[10px] font-extrabold px-1 py-0.5 rounded border ${amtColor} whitespace-nowrap" title="외국인 순매수액">${amtSign}${netValueEok.toLocaleString()}억</div>`;
                 
-                // 👇 🌟 추가: 1년 최고/최저 소진율 뱃지 표시 로직 👇
+                // 👇 🌟 추가: 최고/최저 소진율 뱃지 표시 로직 (NaN 에러 완벽 방지) 👇
                 let fMax = '-';
                 let fMin = '-';
                 if (globalQuantData && globalQuantData[item.ticker]) {
-                    if (globalQuantData[item.ticker].foreignMax && globalQuantData[item.ticker].foreignMax !== "-") {
-                        fMax = parseFloat(globalQuantData[item.ticker].foreignMax).toFixed(2);
+                    let q = globalQuantData[item.ticker];
+                    if (q.foreignMax !== undefined && q.foreignMax !== "-") {
+                        let parsedMax = parseFloat(q.foreignMax);
+                        if (!isNaN(parsedMax)) fMax = parsedMax.toFixed(2);
                     }
-                    if (globalQuantData[item.ticker].foreignMin && globalQuantData[item.ticker].foreignMin !== "-") {
-                        fMin = parseFloat(globalQuantData[item.ticker].foreignMin).toFixed(2);
+                    if (q.foreignMin !== undefined && q.foreignMin !== "-") {
+                        let parsedMin = parseFloat(q.foreignMin);
+                        if (!isNaN(parsedMin)) fMin = parsedMin.toFixed(2);
                     }
                 }
-                let maxMinBadge = `<div class="text-[10px] font-bold text-slate-500 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 mt-1 whitespace-nowrap" title="1년(52주) 최고/최저 소진율"><span class="text-rose-600">고:${fMax}%</span> <span class="text-slate-300">|</span> <span class="text-blue-600">저:${fMin}%</span></div>`;
+                let maxMinBadge = `<div class="text-[10px] font-bold text-slate-500 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 mt-1 whitespace-nowrap" title="최고/최저 소진율"><span class="text-rose-600">고:${fMax}%</span> <span class="text-slate-300">|</span> <span class="text-blue-600">저:${fMin}%</span></div>`;
                 
                 // 🌟 뱃지를 foreignHtml 하단에 삽입
                 let foreignHtml = `${fRateStr}<div class="flex justify-center items-center gap-1 mt-1 w-full max-w-[130px] mx-auto">${fChangeHtml}${fAmountHtml}</div>${fireBadge}${maxMinBadge}`;
@@ -2662,22 +2665,31 @@
                 foreignAmountEl.innerHTML = fAmtStr;
             }
 
-            // 👇 1년 최고/최저 외국인 소진율 표시 로직 추가 👇
+            // 👇 1년 최고/최저 외국인 소진율 표시 로직 추가 (NaN 에러 방지) 👇
             const f52wEl = document.getElementById('naverForeign52w');
             if (f52wEl) {
-                // 파이썬 봇(quant_data.json)에서 foreignMax, foreignMin 데이터를 보내줄 경우
-                if (globalQuantData && globalQuantData[data.ticker] && globalQuantData[data.ticker].foreignMax !== undefined && globalQuantData[data.ticker].foreignMin !== undefined) {
-                    const fMax = parseFloat(globalQuantData[data.ticker].foreignMax).toFixed(2);
-                    const fMin = parseFloat(globalQuantData[data.ticker].foreignMin).toFixed(2);
-                    
+                let fMax = '-';
+                let fMin = '-';
+                if (globalQuantData && globalQuantData[data.ticker]) {
+                    let q = globalQuantData[data.ticker];
+                    if (q.foreignMax !== undefined && q.foreignMax !== "-") {
+                        let parsedMax = parseFloat(q.foreignMax);
+                        if (!isNaN(parsedMax)) fMax = parsedMax.toFixed(2);
+                    }
+                    if (q.foreignMin !== undefined && q.foreignMin !== "-") {
+                        let parsedMin = parseFloat(q.foreignMin);
+                        if (!isNaN(parsedMin)) fMin = parsedMin.toFixed(2);
+                    }
+                }
+                
+                if (fMax !== '-' && fMin !== '-') {
                     f52wEl.innerHTML = `
-                        <span class="text-rose-600 font-extrabold" title="1년 최고 소진율">고: ${fMax}%</span> 
+                        <span class="text-rose-600 font-extrabold" title="최고 소진율">고: ${fMax}%</span> 
                         <span class="text-slate-300 font-light">|</span> 
-                        <span class="text-blue-600 font-extrabold" title="1년 최저 소진율">저: ${fMin}%</span>
+                        <span class="text-blue-600 font-extrabold" title="최저 소진율">저: ${fMin}%</span>
                     `;
                 } else {
-                    // 데이터가 아직 서버(json)에 없을 경우 에러 방지용 대기 텍스트
-                    f52wEl.innerHTML = `<span class="text-slate-400 font-normal">최고/최저 데이터 연동 대기중</span>`;
+                    f52wEl.innerHTML = `<span class="text-slate-400 font-normal">데이터 연동 대기중</span>`;
                 }
             }
             // 👆 추가 끝 👆
