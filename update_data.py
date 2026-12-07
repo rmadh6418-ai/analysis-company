@@ -364,43 +364,6 @@ def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, p
     fig.tight_layout()
     canvas.print_png(save_path)
 
-# ================= 1년(52주) 외국인 소진율 수집 전용 함수 ================= #
-def fetch_foreign_rate_1year(session, ticker):
-    foreign_rates = []
-    oldest = "-"
-    newest = "-"
-    
-    # 20개씩 12페이지 = 240일 (약 1년 영업일)
-    for p in range(1, 13):
-        url = f"https://m.stock.naver.com/api/stock/{ticker}/trend?page={p}&pageSize=20"
-        try:
-            # 🌟 스레드 10개가 동시 접속할 때 네이버 차단을 막는 핵심 방어막(0.1초 대기)
-            time.sleep(0.1)
-            res = session.get(url, timeout=3)
-            if res.status_code != 200:
-                break
-            
-            data = res.json()
-            items = data if isinstance(data, list) else data.get("items", [])
-            if not items:
-                break
-                
-            for row in items:
-                val = str(row.get("foreignerHoldRatio", ""))
-                biz_date = str(row.get("bizdate", ""))
-                if val and val.replace(".", "").isdigit():
-                    foreign_rates.append(float(val))
-                    if newest == "-":
-                        newest = biz_date
-                    oldest = biz_date
-        except Exception:
-            break # 에러 발생 시 멈추고 지금까지 수집한 데이터만 안전하게 반환
-
-    if foreign_rates:
-        return round(max(foreign_rates), 2), round(min(foreign_rates), 2), len(foreign_rates), oldest, newest
-    else:
-        return None, None, 0, "-", "-"
-
 # ================= 개별 종목 정보 수집 메인 함수 ================= #
 def fetch_stock_data(name, ticker):
     # 기술적 지표 저장 공간 확보 (새로 추가된 주식수 필드 포함)
@@ -651,11 +614,11 @@ def fetch_stock_data(name, ticker):
                             if pole_height >= pole_start * 0.12 and 0 < (pole_top - flag_low) <= (pole_height * 0.45):
                                 sub_name = "불 페넌트" if (highs[-2] <= highs[-5] * 1.015 and lows[-2] >= lows[-5] * 0.985) else "불 플래그"
                                 if pole_top * 0.98 <= c1 <= pole_top * 1.06 and is_valid_candle:
-                                    micro_pattern, micro_state = sub_name, "돌파완료"
+                                    micro_pattern, micro_state = "돌파완료"
                                 elif pole_top * 0.955 <= c1 < pole_top * 0.98 and c1 > ma5_val and c1 > ma20_val and is_imminent_candle:
-                                    micro_pattern, micro_state = sub_name, "돌파임박"
+                                    micro_pattern, micro_state = "돌파임박"
                                 elif (flag_low * 0.98 <= c1 <= flag_low * 1.04) and c1 >= o1:
-                                    micro_pattern, micro_state = sub_name, "초기포착"
+                                    micro_pattern, micro_state = "초기포착"
 
                         if not micro_pattern:
                             recent_15 = closes[-15:]
@@ -952,6 +915,8 @@ def fetch_stock_data(name, ticker):
     except Exception as e:
         print(f"[{ticker}] 수급 데이터 API 크롤링 에러: {e}")
     # =========================================================================
+
+    return ticker, stock_info
 
 # ================= 스크립트 실행 진입점 ================= #
 if __name__ == "__main__":
