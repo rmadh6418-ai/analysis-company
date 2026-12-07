@@ -651,11 +651,11 @@ def fetch_stock_data(name, ticker):
                             if pole_height >= pole_start * 0.12 and 0 < (pole_top - flag_low) <= (pole_height * 0.45):
                                 sub_name = "불 페넌트" if (highs[-2] <= highs[-5] * 1.015 and lows[-2] >= lows[-5] * 0.985) else "불 플래그"
                                 if pole_top * 0.98 <= c1 <= pole_top * 1.06 and is_valid_candle:
-                                    micro_pattern, micro_state = "돌파완료"
+                                    micro_pattern, micro_state = sub_name, "돌파완료"
                                 elif pole_top * 0.955 <= c1 < pole_top * 0.98 and c1 > ma5_val and c1 > ma20_val and is_imminent_candle:
-                                    micro_pattern, micro_state = "돌파임박"
+                                    micro_pattern, micro_state = sub_name, "돌파임박"
                                 elif (flag_low * 0.98 <= c1 <= flag_low * 1.04) and c1 >= o1:
-                                    micro_pattern, micro_state = "초기포착"
+                                    micro_pattern, micro_state = sub_name, "초기포착"
 
                         if not micro_pattern:
                             recent_15 = closes[-15:]
