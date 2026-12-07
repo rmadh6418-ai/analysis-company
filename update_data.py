@@ -871,9 +871,8 @@ def fetch_stock_data(name, ticker):
         stock_info["foreignMax"] = "-"  
         stock_info["foreignMin"] = "-"  
         
-        # 🔥 에러 원인 완벽 해결: 반복문을 돌리면 네이버 봇 차단이 발생합니다.
-        # 단 1번의 호출로 안전하게 허용치(최대 120일)의 데이터를 한 번에 가져옵니다.
-        api_url = f"https://m.stock.naver.com/api/stock/{ticker}/trend?page=1&pageSize=120"
+        # 1. 원래 완벽하게 나오던 핵심 데이터(15일치) 먼저 100% 확보 (절대 건드리지 않음)
+        api_url = f"https://m.stock.naver.com/api/stock/{ticker}/trend?page=1&pageSize=15"
         api_res = session.get(api_url, timeout=5)
         
         if api_res.status_code == 200:
@@ -882,12 +881,11 @@ def fetch_stock_data(name, ticker):
             
             if len(items) >= 2:
                 today = items[0]
-                t_buy_raw = today.get("foreignPureBuyQuant") or today.get("foreignerPureBuyQuant") or "0"
-                t_buy = str(t_buy_raw).replace(",", "").replace("+", "")
+                t_buy = str(today.get("foreignerPureBuyQuant", "0")).replace(",", "").replace("+", "")
+                t_rate = str(today.get("foreignerHoldRatio", ""))
+                
                 if t_buy.replace("-", "").isdigit():
                     stock_info["foreignNetBuy"] = int(t_buy)
-                    
-                t_rate = str(today.get("foreignerHoldRatio", ""))
                 if t_rate:
                     stock_info["foreignRate"] = t_rate
                     
@@ -902,24 +900,43 @@ def fetch_stock_data(name, ticker):
                 
                 consecutive = 0
                 for row in items:
-                    val_raw = row.get("foreignPureBuyQuant") or row.get("foreignerPureBuyQuant") or "0"
-                    val = str(val_raw).replace(",", "").replace("+", "")
+                    val = str(row.get("foreignerPureBuyQuant", "0")).replace(",", "").replace("+", "")
                     if val.replace("-", "").isdigit() and int(val) > 0:
                         consecutive += 1
                     else:
                         break
                 stock_info["foreignIncDays"] = consecutive
 
-                # 🌟 최고/최저 소진율 안전 추출 (결측치 무시)
+                # 2. 🌟 [신규] 기존 데이터를 절대 깨뜨리지 않는 방어형 최고/최저 소진율 추출 로직
                 foreign_rates = []
-                for row in items:
-                    fr_val = str(row.get("foreignerHoldRatio", ""))
-                    if fr_val and fr_val.replace(".", "").isdigit():
-                        foreign_rates.append(float(fr_val))
+                try:
+                    # 네이버가 튕겨내지 않는 안전한 한계선(100일치)만 조심스럽게 추가 요청합니다.
+                    # 만약 이 요청이 막히더라도, 윗부분에서 구한 원래 데이터(증감, 순매수액)는 절대 타격받지 않습니다!
+                    api_url_mm = f"https://m.stock.naver.com/api/stock/{ticker}/trend?page=1&pageSize=100"
+                    api_res_mm = session.get(api_url_mm, timeout=3)
+                    if api_res_mm.status_code == 200:
+                        mm_json = api_res_mm.json()
+                        mm_items = mm_json if isinstance(mm_json, list) else mm_json.get("items", [])
+                        for row in mm_items:
+                            fr_val = str(row.get("foreignerHoldRatio", ""))
+                            if fr_val and fr_val.replace(".", "").isdigit():
+                                foreign_rates.append(float(fr_val))
+                except Exception:
+                    pass
+                
+                # 추가 요청이 네이버에 의해 막혔다면, 기존에 확보한 15일치 데이터라도 재활용하여 에러를 막습니다.
+                if not foreign_rates:
+                    for row in items:
+                        fr_val = str(row.get("foreignerHoldRatio", ""))
+                        if fr_val and fr_val.replace(".", "").isdigit():
+                            foreign_rates.append(float(fr_val))
                 
                 if foreign_rates:
                     stock_info["foreignMax"] = round(max(foreign_rates), 2)
                     stock_info["foreignMin"] = round(min(foreign_rates), 2)
+
+        else:
+            print(f"[{ticker}] 네이버 API 통신 거절 (상태코드: {api_res.status_code})")
 
     except Exception as e:
         print(f"[{ticker}] 수급 데이터 API 크롤링 에러: {e}")
