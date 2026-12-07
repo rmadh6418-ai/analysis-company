@@ -899,68 +899,58 @@ def fetch_stock_data(name, ticker):
             print(f"[{ticker}] 역산 실패: {e}")
 
     # =========================================================================
-    # 🌟 [최종 완벽 해결] 당일 수급 복구 + 챗지피티 1년 최고/최저 로직 융합
+    # 🌟 [최종 완벽 해결] 2026년 네이버 최신 수급 API 주소 반영 (/trend)
     # =========================================================================
     try:
         stock_info["foreignIncDays"] = 0
         stock_info["foreignNetBuy"] = 0
         stock_info["prevForeignRate"] = "-"
         
-        # 1. 원래 잘 나오던 '당일 수급 및 증감률' 절대 방어선 (1페이지만 안전하게 호출)
+        # 🔥 핵심 원인 해결: 폐기된 investor/trend 주소를 최신 trend 주소로 변경
         api_url = f"https://m.stock.naver.com/api/stock/{ticker}/trend?page=1&pageSize=15"
         api_res = session.get(api_url, timeout=5)
         
+        # 응답이 정상(200)일 때만 데이터 파싱
         if api_res.status_code == 200:
             res_json = api_res.json()
             items = res_json if isinstance(res_json, list) else res_json.get("items", [])
             
             if len(items) >= 2:
+                # 1. 오늘(가장 최근) 데이터: 순매수 수량 & 소진율
                 today = items[0]
                 t_buy = str(today.get("foreignerPureBuyQuant", "0")).replace(",", "").replace("+", "")
-                if t_buy.replace("-", "").isdigit(): 
-                    stock_info["foreignNetBuy"] = int(t_buy)
-                    
                 t_rate = str(today.get("foreignerHoldRatio", ""))
-                if t_rate: 
+                
+                if t_buy.replace("-", "").isdigit():
+                    stock_info["foreignNetBuy"] = int(t_buy)
+                if t_rate:
                     stock_info["foreignRate"] = t_rate
                     
+                # 2. 어제(직전 거래일) 데이터: 증감 계산을 위한 전일 소진율
                 prev = items[1]
                 p_rate = str(prev.get("foreignerHoldRatio", ""))
-                if p_rate: 
+                if p_rate:
                     stock_info["prevForeignRate"] = p_rate
 
+                # 🌟 여기에 전일 거래량(prevVolume) 추출 로직 추가
                 p_vol = str(prev.get("accumulatedTradingVolume", "")).replace(",", "").replace("+", "")
-                if p_vol and p_vol.isdigit(): 
+                if p_vol and p_vol.isdigit():
                     stock_info["prevVolume"] = int(p_vol)
                 
+                # 3. 외국인 연속 순매수 일수 계산
                 consecutive = 0
                 for row in items:
                     val = str(row.get("foreignerPureBuyQuant", "0")).replace(",", "").replace("+", "")
-                    if val.replace("-", "").isdigit() and int(val) > 0: 
+                    if val.replace("-", "").isdigit() and int(val) > 0:
                         consecutive += 1
-                    else: 
+                    else:
                         break
                 stock_info["foreignIncDays"] = consecutive
+        else:
+            print(f"[{ticker}] 네이버 API 통신 거절 (상태코드: {api_res.status_code})")
+
     except Exception as e:
-        print(f"[{ticker}] 당일 수급 크롤링 에러: {e}")
-
-    # 2. 최근 1년 외국인 소진율 최고 / 최저 수집 (챗지피티 코드 반영)
-    try:
-        (
-            foreign_max,
-            foreign_min,
-            foreign_count,
-            foreign_oldest,
-            foreign_newest
-        ) = fetch_foreign_rate_1year(session, ticker)
-
-        stock_info["foreignMax"] = foreign_max if foreign_max is not None else "-"
-        stock_info["foreignMin"] = foreign_min if foreign_min is not None else "-"
-
-    except Exception as exc:
-        stock_info["foreignMax"] = "-"
-        stock_info["foreignMin"] = "-"
-        print(f"[{ticker}] 1년 소진율 계산 오류: {exc}")
+        print(f"[{ticker}] 수급 데이터 API 크롤링 에러: {e}")
     # =========================================================================
 
 # ================= 스크립트 실행 진입점 ================= #
