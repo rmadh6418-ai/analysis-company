@@ -374,12 +374,21 @@ def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, p
         ax.bar(i, height, bottom=bottom, width=0.62, color=color, edgecolor=color, zorder=4)
 
     # 2. 이평선 (20일선, 60일선)
-    if len(closes) >= 20:
-        ma20_list = [sum(closes[len(closes)-n+i-19 : len(closes)-n+i+1])/20 for i in range(n)]
-        ax.plot(range(n), ma20_list, color='#f59e0b', linewidth=1.3, alpha=0.75, label='MA20', zorder=2)
-    if len(closes) >= 60:
-        ma60_list = [sum(closes[len(closes)-n+i-59 : len(closes)-n+i+1])/60 for i in range(n)]
-        ax.plot(range(n), ma60_list, color='#10b981', linewidth=1.3, alpha=0.75, label='MA60', zorder=2)
+    # 주의: 과거 구간의 이동평균 데이터가 부족할 때 sum(빈 리스트)=0이
+    # 차트에 0원으로 그려지지 않도록 None으로 공백 처리한다.
+    ma20_list = [None] * n
+    ma60_list = [None] * n
+    for i in range(n):
+        end_idx = offset + i + 1  # 원본 종가 배열 기준, 현재 봉 다음 위치
+        if end_idx >= 20:
+            ma20_list[i] = sum(closes[end_idx - 20:end_idx]) / 20
+        if end_idx >= 60:
+            ma60_list[i] = sum(closes[end_idx - 60:end_idx]) / 60
+
+    if any(v is not None for v in ma20_list):
+        ax.plot(range(n), ma20_list, color='#f59e0b', linewidth=1.3, alpha=0.85, label='MA20', zorder=2)
+    if any(v is not None for v in ma60_list):
+        ax.plot(range(n), ma60_list, color='#10b981', linewidth=1.3, alpha=0.85, label='MA60', zorder=2)
 
     local_peaks = [(idx - offset, val) for idx, val in peaks if idx >= offset]
     local_troughs = [(idx - offset, val) for idx, val in troughs if idx >= offset]
