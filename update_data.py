@@ -5,7 +5,11 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 
 # [새로 추가된 라이브러리들] 주식수와 유동비율 처리를 위해 필요합니다.
-from datetime import datetime
+from datetime import datetime, timedelta
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:  # Python 3.8 이하 호환
+    ZoneInfo = None
 import pandas as pd
 from bs4 import BeautifulSoup
 import math  # 🌟 볼린저밴드 연산용 추가
@@ -182,8 +186,168 @@ def fetch_free_float_from_wisereport(session, ticker):
         return None, None, f"REQUEST_ERROR: {last_error.__class__.__name__}", None
     return None, None, "LABEL_NOT_FOUND", None
 
+# ================= 최신 일봉 데이터 수집기 ================= #
+def _kst_now():
+    """실행 서버의 시간대와 무관하게 한국 시간 기준 현재 시각을 반환한다."""
+    if ZoneInfo is not None:
+        return datetime.now(ZoneInfo("Asia/Seoul"))
+    return datetime.utcnow() + timedelta(hours=9)
+
+
+def _to_float(value, default=None):
+    try:
+        if value is None or value == "":
+            return default
+        return float(str(value).replace(",", "").replace("+", "").strip())
+    except (TypeError, ValueError):
+        return default
+
+
+def _normalize_yyyymmdd(value):
+    """네이버 날짜 필드를 YYYYMMDD 형식으로 통일한다."""
+    if value is None:
+        return ""
+    value = str(value).strip()
+    digits = re.sub(r"[^0-9]", "", value)
+    return digits[:8] if len(digits) >= 8 else ""
+
+
+def fetch_daily_chart_data(session, ticker, basic_data=None):
+    """네이버 최신 일봉 API를 우선 사용하고, 실패 시 가격 API/fchart로 대체한다.
+
+    반환: dates, opens, highs, lows, closes, volumes, source
+    dates는 YYYYMMDD이며 모든 배열은 오래된 날짜부터 최신 날짜 순서다.
+    장중에는 실시간 폴링 데이터로 오늘 일봉을 추가/갱신한다.
+    """
+    today = _kst_now().strftime("%Y%m%d")
+    start_date = (_kst_now() - timedelta(days=300)).strftime("%Y%m%d")
+    rows = []
+    source = ""
+
+    # 1) 최신 네이버 차트 API
+    try:
+        url = (
+            f"https://api.stock.naver.com/chart/domestic/item/{ticker}"
+            f"?periodType=dayCandle&startDateTime={start_date}&endDateTime={today}"
+        )
+        response = session.get(url, timeout=10)
+        response.raise_for_status()
+        payload = response.json()
+        price_infos = payload.get("priceInfos", []) if isinstance(payload, dict) else []
+        for item in price_infos:
+            date = _normalize_yyyymmdd(
+                item.get("localDate") or item.get("localTradedAt") or item.get("date")
+            )
+            o = _to_float(item.get("openPrice"))
+            h = _to_float(item.get("highPrice"))
+            l = _to_float(item.get("lowPrice"))
+            c = _to_float(item.get("closePrice"))
+            v = _to_float(item.get("accumulatedTradingVolume"), 0)
+            if date and None not in (o, h, l, c):
+                rows.append((date, o, h, l, c, v or 0))
+        if rows:
+            source = "NAVER_CHART_API"
+    except Exception as exc:
+        print(f"[{ticker}] 최신 차트 API 실패: {exc}")
+
+    # 2) 모바일 가격 이력 API 백업
+    if not rows:
+        try:
+            url = f"https://m.stock.naver.com/api/stock/{ticker}/price?pageSize=150&page=1"
+            response = session.get(url, timeout=10)
+            response.raise_for_status()
+            payload = response.json()
+            if isinstance(payload, dict):
+                payload = payload.get("priceInfos", payload.get("items", []))
+            for item in payload if isinstance(payload, list) else []:
+                date = _normalize_yyyymmdd(
+                    item.get("localDate") or item.get("localTradedAt") or item.get("date")
+                )
+                o = _to_float(item.get("openPrice"))
+                h = _to_float(item.get("highPrice"))
+                l = _to_float(item.get("lowPrice"))
+                c = _to_float(item.get("closePrice"))
+                v = _to_float(item.get("accumulatedTradingVolume"), 0)
+                if date and None not in (o, h, l, c):
+                    rows.append((date, o, h, l, c, v or 0))
+            if rows:
+                source = "NAVER_PRICE_API"
+        except Exception as exc:
+            print(f"[{ticker}] 모바일 가격 이력 API 실패: {exc}")
+
+    # 3) 기존 fchart XML 백업
+    if not rows:
+        try:
+            url = (
+                f"https://fchart.stock.naver.com/sise.nhn?symbol={ticker}"
+                f"&timeframe=day&count=180&requestType=0&_={int(time.time() * 1000)}"
+            )
+            response = session.get(url, timeout=10)
+            response.raise_for_status()
+            for data_str in re.findall(r'<item\s+data="([^"]+)"', response.text):
+                parts = data_str.split("|")
+                if len(parts) < 6:
+                    continue
+                date = _normalize_yyyymmdd(parts[0])
+                values = [_to_float(x) for x in parts[1:6]]
+                if date and None not in values:
+                    rows.append((date, *values))
+            if rows:
+                source = "NAVER_FCHART_FALLBACK"
+        except Exception as exc:
+            print(f"[{ticker}] fchart 백업 실패: {exc}")
+
+    # 날짜 기준 중복 제거 및 정렬. 최신 150개만 기술지표에 사용한다.
+    by_date = {}
+    for row in rows:
+        by_date[row[0]] = row
+    rows = [by_date[d] for d in sorted(by_date)][-150:]
+
+    # 4) 장중 실시간 시세로 당일 봉 보정. OPEN일 때만 수행해 휴장일 가짜 봉을 막는다.
+    try:
+        realtime_url = (
+            "https://polling.finance.naver.com/api/realtime"
+            f"?query=SERVICE_ITEM:{ticker}"
+        )
+        rt_res = session.get(realtime_url, timeout=5)
+        rt_res.raise_for_status()
+        rt_json = rt_res.json()
+        areas = rt_json.get("result", {}).get("areas", [])
+        rt_data = areas[0].get("datas", [])[0] if areas and areas[0].get("datas") else {}
+        market_status = str(rt_data.get("ms", rt_data.get("marketStatus", ""))).upper()
+        rt_date = _normalize_yyyymmdd(rt_data.get("localTradedAt")) or today
+
+        if market_status == "OPEN" and rt_date == today:
+            rt_close = _to_float(rt_data.get("nv", rt_data.get("closePrice")))
+            rt_open = _to_float(rt_data.get("ov", rt_data.get("openPrice")))
+            rt_high = _to_float(rt_data.get("hv", rt_data.get("highPrice")))
+            rt_low = _to_float(rt_data.get("lv", rt_data.get("lowPrice")))
+            rt_volume = _to_float(rt_data.get("aq", rt_data.get("accumulatedTradingVolume")), 0)
+            if None not in (rt_open, rt_high, rt_low, rt_close):
+                today_row = (today, rt_open, rt_high, rt_low, rt_close, rt_volume or 0)
+                if rows and rows[-1][0] == today:
+                    rows[-1] = today_row
+                else:
+                    rows.append(today_row)
+                source += "+REALTIME" if source else "REALTIME"
+    except Exception as exc:
+        # 실시간 보정 실패는 과거 일봉 데이터 사용에 영향을 주지 않는다.
+        print(f"[{ticker}] 실시간 일봉 보정 생략: {exc}")
+
+    if not rows:
+        raise RuntimeError(f"{ticker}: 네이버 일봉 데이터를 가져오지 못했습니다.")
+
+    dates = [r[0] for r in rows]
+    opens = [r[1] for r in rows]
+    highs = [r[2] for r in rows]
+    lows = [r[3] for r in rows]
+    closes = [r[4] for r in rows]
+    volumes = [r[5] for r in rows]
+    return dates, opens, highs, lows, closes, volumes, source
+
+
 # ================= AI 10대 패턴 자동 작도 차트 생성기 (돌파완료 / 돌파임박 구분 버전) ================= #
-def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, primary_pattern, status_tag="돌파완료"):
+def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, primary_pattern, status_tag="돌파완료", dates=None):
     os.makedirs("charts", exist_ok=True)
     save_path = f"charts/{ticker}.png"
     
@@ -300,6 +464,12 @@ def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, p
 
     ax.grid(True, linestyle=':', alpha=0.45, color='#cbd5e1')
     ax.set_xlim(-1, n + 2)
+    # 최신 60개 봉의 날짜를 x축에 표시해 작도 기준일이 하루 밀리는지 확인 가능하게 한다.
+    if dates and len(dates) >= n:
+        date_slice = dates[-n:]
+        tick_positions = sorted(set([0, max(0, n // 5), max(0, 2 * n // 5), max(0, 3 * n // 5), max(0, 4 * n // 5), n - 1]))
+        ax.set_xticks(tick_positions)
+        ax.set_xticklabels([f"{date_slice[i][4:6]}/{date_slice[i][6:8]}" for i in tick_positions], rotation=0)
     ax.yaxis.tick_right()
     ax.tick_params(axis='both', labelsize=9.5, colors='#334155')
     ax.spines['top'].set_visible(False)
@@ -312,7 +482,8 @@ def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, p
         badge_fg, badge_bg, badge_ec = '#047857', '#ecfdf5', '#a7f3d0'
     else:
         badge_fg, badge_bg, badge_ec = '#b45309', '#fef3c7', '#fcd34d'
-    ax.text(0.02, 0.93, f"[{ticker}] {chart_title} ({state_en})", transform=ax.transAxes,
+    latest_date_label = dates[-1] if dates else "날짜 미확인"
+    ax.text(0.02, 0.93, f"[{ticker}] {chart_title} ({state_en}) | 기준일 {latest_date_label}", transform=ax.transAxes,
             fontsize=11, fontweight='bold', color=badge_fg,
             bbox=dict(boxstyle='round,pad=0.3', facecolor=badge_bg, edgecolor=badge_ec))
             
@@ -375,6 +546,7 @@ def fetch_stock_data(name, ticker):
         "freeFloatUpdatedAt": None, "floatingSharesMethod": None, "freeFloatUrl": None,
         "peg": "N/A", "pegDesc": "EPS 부족",
         "chartPattern": "특이 캔들 없음",  # 🌟 캔들 패턴 저장 공간 추가
+        "chartDate": "-", "chartSource": "-", "chartToday": False,
         "tech": {"ma5": "-", "ma20": "-", "ma33": "-", "ma60": "-", "ma120": "-", "rsi": "-", "macd": "-", "bbUpper": "-", "bbLower": "-"},
         "finance": { "years": [], "revs": [], "ops": [], "opMs": [], "npMs": [], "debts": [], "epss": [] }
     }
@@ -407,22 +579,15 @@ def fetch_stock_data(name, ticker):
         elif fluctuation < 0: stock_info["direction"], stock_info["changeRate"] = "DOWN", f"▼ {abs(fluctuation)}%"
     except: pass
 
-    # 차트 데이터(fchart) 파싱 및 기술적 지표 계산
+    # 차트 데이터: 최신 네이버 일봉 API + 장중 실시간 보정 + 구형 fchart 백업
     try:
-        chart_url = f"https://fchart.stock.naver.com/sise.nhn?symbol={ticker}&timeframe=day&count=150&requestType=0"
-        chart_res = session.get(chart_url, timeout=5).text
-        
-        # 🌟 시가, 고가, 저가, 종가, 거래량을 모두 담을 리스트 준비
-        opens, highs, lows, closes, volumes = [], [], [], [], []
-        for line in chart_res.split('\n'):
-            if '<item data=' in line:
-                data_str = line.split('"')[1]
-                parts = data_str.split('|')
-                opens.append(float(parts[1]))
-                highs.append(float(parts[2]))
-                lows.append(float(parts[3]))
-                closes.append(float(parts[4]))
-                volumes.append(float(parts[5]))
+        dates, opens, highs, lows, closes, volumes, chart_source = fetch_daily_chart_data(
+            session, ticker, res_basic
+        )
+        stock_info["chartDate"] = dates[-1]
+        stock_info["chartSource"] = chart_source
+        stock_info["chartToday"] = (dates[-1] == _kst_now().strftime("%Y%m%d"))
+        print(f"[{ticker}] 차트 기준일={dates[-1]} / source={chart_source} / bars={len(closes)}")
         
         if len(closes) > 0:
             if len(closes) >= 5: stock_info["tech"]["ma5"] = f"{int(sum(closes[-5:]) / 5):,}"
@@ -614,11 +779,11 @@ def fetch_stock_data(name, ticker):
                             if pole_height >= pole_start * 0.12 and 0 < (pole_top - flag_low) <= (pole_height * 0.45):
                                 sub_name = "불 페넌트" if (highs[-2] <= highs[-5] * 1.015 and lows[-2] >= lows[-5] * 0.985) else "불 플래그"
                                 if pole_top * 0.98 <= c1 <= pole_top * 1.06 and is_valid_candle:
-                                    micro_pattern, micro_state = "돌파완료"
+                                    micro_pattern, micro_state = sub_name, "돌파완료"
                                 elif pole_top * 0.955 <= c1 < pole_top * 0.98 and c1 > ma5_val and c1 > ma20_val and is_imminent_candle:
-                                    micro_pattern, micro_state = "돌파임박"
+                                    micro_pattern, micro_state = sub_name, "돌파임박"
                                 elif (flag_low * 0.98 <= c1 <= flag_low * 1.04) and c1 >= o1:
-                                    micro_pattern, micro_state = "초기포착"
+                                    micro_pattern, micro_state = sub_name, "초기포착"
 
                         if not micro_pattern:
                             recent_15 = closes[-15:]
@@ -650,7 +815,7 @@ def fetch_stock_data(name, ticker):
                             # 🌟 [복구 핵심] 패턴 차트 이미지 생성 함수 재호출!
                             confirmed_list = [p for p, st in candidates if st == overall_state]
                             primary_p = confirmed_list[0] if confirmed_list else candidates[0][0]
-                            generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, primary_p, overall_state)
+                            generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, primary_p, overall_state, dates=dates)
                         else:
                             # 10대 패턴이 없어도 기본 캔들 패턴은 UI로 전송
                             stock_info["chartPattern"] = final_pattern.strip() if final_pattern.strip() else "특이 캔들 없음"
@@ -667,7 +832,7 @@ def fetch_stock_data(name, ticker):
                                  "삼중 바닥", "원형 바닥", "불 페넌트", "상승 박스권", "V자형 반등"]
                     if any(p in pattern_str for p in target_10):
                         stock_info["hasPatternChart"] = True
-                        generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, pattern_str)
+                        generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, pattern_str, dates=dates)
     except Exception as e: 
         print(f"[{ticker}] 기술적 지표 연산 중 오류 발생: {e}")
 
