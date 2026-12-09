@@ -1290,6 +1290,7 @@
                 try {
                     userPortfolio = JSON.parse(localStorage.getItem('userPortfolioList') || '[]');
                     userWatchlist = JSON.parse(localStorage.getItem('userWatchlistList') || '[]');
+                    userTradingJournal = JSON.parse(localStorage.getItem('userTradingJournalList') || '[]'); // 👈 추가됨
                     const savedStandby = localStorage.getItem('portfolioStandbyCash');
                     if(savedStandby) document.getElementById('portfolioStandbyCash').value = savedStandby;
                 } catch(e) {}
@@ -1297,17 +1298,24 @@
                 return;
             }
             try {
-                // 🌟 3초 타임아웃 강제 설정 (무한 로딩 방지)
                 const controller = new AbortController();
                 const timeoutId = setTimeout(() => controller.abort(), 8000);
                 
                 const res = await fetch(GAS_URL + "?_=" + Date.now(), { signal: controller.signal });
-                clearTimeout(timeoutId); // 성공 시 타이머 해제
+                clearTimeout(timeoutId);
                 
                 const data = await res.json();
                 if (data && data.portfolio) { userPortfolio = data.portfolio; }
                 if (data && data.watchlist) { userWatchlist = data.watchlist; }
-                if (data && data.tradingJournal) { userTradingJournal = data.tradingJournal; }
+
+                // 👇 구글 시트에 매매일지 데이터가 있으면 동기화, 아직 없으면 브라우저 저장분 불러오기
+                if (data && Array.isArray(data.tradingJournal) && data.tradingJournal.length > 0) {
+                    userTradingJournal = data.tradingJournal;
+                    try { localStorage.setItem('userTradingJournalList', JSON.stringify(userTradingJournal)); } catch(e) {}
+                } else {
+                    try { userTradingJournal = JSON.parse(localStorage.getItem('userTradingJournalList') || '[]'); } catch(e) {}
+                }
+
                 if (data && data.standbyCash !== undefined) {
                     document.getElementById('portfolioStandbyCash').value = data.standbyCash;
                     updatePortfolioSummary();
@@ -1317,6 +1325,7 @@
                 try {
                     userPortfolio = JSON.parse(localStorage.getItem('userPortfolioList') || '[]');
                     userWatchlist = JSON.parse(localStorage.getItem('userWatchlistList') || '[]');
+                    userTradingJournal = JSON.parse(localStorage.getItem('userTradingJournalList') || '[]'); // 👈 추가됨
                 } catch(err) {}
                 document.getElementById('cloudSyncStatus').innerHTML = "<span class='text-red-600 font-bold'>서버 지연(로컬)</span>";
             }
@@ -1335,8 +1344,108 @@
         }
 
         // ==============================================================
-        // 📝 매매 일지(Trading Journal) 관련 자바스크립트
+        // 📝 매매 일지(Trading Journal) - 차트 기준 목표가 산출 엔진
         // ==============================================================
+        // KRX 실제 호가 단위에 맞춰 가격을 깔끔하게 반올림하는 함수
+        function roundToTick(price) {
+            if (!price || price <= 0) return 0;
+            if (price < 2000) return Math.round(price);
+            if (price < 5000) return Math.round(price / 5) * 5;
+            if (price < 20000) return Math.round(price / 10) * 10;
+            if (price < 50000) return Math.round(price / 50) * 50;
+            if (price < 200000) return Math.round(price / 100) * 100;
+            if (price < 500000) return Math.round(price / 500) * 500;
+            return Math.round(price / 1000) * 1000;
+        }
+
+        // 차트 지표(이평선 + 볼린저밴드) 기반 1차·2차 목표 익절가 계산
+        function calculateChartTargetPrices(buyPrice, qData) {
+            const tech = (qData && qData.tech) ? qData.tech : {};
+            const parseNum = (val) => {
+                if (val === undefined || val === null || val === '-') return 0;
+                const n = parseFloat(String(val).replace(/,/g, ''));
+                return isNaN(n) ? 0 : n;
+            };
+
+            const ma20 = parseNum(tech.ma20);
+            const ma60 = parseNum(tech.ma60);
+            const ma120 = parseNum(tech.ma120);
+            const bbUpper = parseNum(tech.bbUpper);
+            const bbLower = parseNum(tech.bbLower);
+
+            // 매수가보다 최소 3% 이상 위에 있는 차트 저항선 후보 수집
+            const minTarget1 = buyPrice * 1.03;
+            const resistances = [
+                { price: ma20, label: '20일선' },
+                { price: ma60, label: '60일선' },
+                { price: ma120, label: '120일선' },
+                { price: bbUpper, label: 'BB상단' }
+            ].filter(r => r.price >= minTarget1)
+             .sort((a, b) => a.price - b.price);
+
+            // 볼린저밴드 변동폭 계산 (돌파/정배열 구간 확장용)
+            let bandHalf = 0;
+            if (bbUpper > 0 && bbLower > 0 && bbUpper > bbLower) {
+                bandHalf = (bbUpper - bbLower) / 2;
+            }
+            const safeStep = bandHalf > 0
+                ? Math.min(Math.max(bandHalf, buyPrice * 0.05), buyPrice * 0.15)
+                : buyPrice * 0.08;
+
+            let target1, target2;
+
+            if (resistances.length > 0) {
+                target1 = {
+                    price: roundToTick(resistances[0].price),
+                    label: resistances[0].label
+                };
+                // 2차 익절가는 1차보다 최소 4% 이상 높은 다음 차트 저항선 선택
+                const nextRes = resistances.find(r => r.price >= target1.price * 1.04);
+                if (nextRes) {
+                    target2 = {
+                        price: roundToTick(nextRes.price),
+                        label: nextRes.label
+                    };
+                } else {
+                    target2 = {
+                        price: roundToTick(target1.price + safeStep),
+                        label: bandHalf > 0 ? 'BB확장' : '추세확장'
+                    };
+                }
+            } else {
+                // 정배열 돌파 상태(이평선·BB상단 모두 매수가 아래)일 때
+                target1 = {
+                    price: roundToTick(buyPrice + safeStep),
+                    label: bandHalf > 0 ? 'BB변동폭 1차' : '차트 +8%'
+                };
+                target2 = {
+                    price: roundToTick(buyPrice + safeStep * 2),
+                    label: bandHalf > 0 ? 'BB변동폭 2차' : '차트 +16%'
+                };
+            }
+
+            return {
+                profitPrice1: target1.price,
+                profitLabel1: target1.label,
+                profitPrice2: target2.price,
+                profitLabel2: target2.label
+            };
+        }
+
+        // 차트 기반 방어 손절가 보조 계산 (AI 손절가가 없을 때 사용)
+        function calculateChartLossPrice(buyPrice, qData) {
+            const tech = (qData && qData.tech) ? qData.tech : {};
+            const parseNum = (val) => {
+                if (val === undefined || val === null || val === '-') return 0;
+                const n = parseFloat(String(val).replace(/,/g, ''));
+                return isNaN(n) ? 0 : n;
+            };
+            const supports = [parseNum(tech.ma20), parseNum(tech.ma60), parseNum(tech.bbLower)]
+                .filter(p => p > 0 && p <= buyPrice * 0.97 && p >= buyPrice * 0.88)
+                .sort((a, b) => b - a);
+            return supports.length > 0 ? roundToTick(supports[0]) : roundToTick(buyPrice * 0.95);
+        }
+
         function recordTradingJournal() {
             if (!lastFetchedData || !lastFetchedData.ticker) {
                 notifyUser("먼저 종목을 분석한 뒤 기록해주세요.");
@@ -1346,21 +1455,28 @@
             const ticker = lastFetchedData.ticker;
             const corpName = lastFetchedData.corpName;
             
-            // 🌟 1. 매수가 직접 입력받기 (취소 시 기록 중단)
-            const aiBuyPrice = aiParsedStrategy['aiBuyDown1']?.price || (parseInt(String(lastFetchedData.price).replace(/,/g, '')) || 0);
-            const userInput = prompt(`[${corpName}] 실제 매수(예정) 가격을 입력해주세요.\n(기본값은 AI 1차 매수 타점입니다)`, aiBuyPrice);
+            // 1. 매수가 직접 입력받기 (기본값: 현재가 또는 AI 1차 매수가)
+            const defaultBuyPrice = parseInt(String(lastFetchedData.price).replace(/,/g, '')) || aiParsedStrategy['aiBuyDown1']?.price || 0;
+            const userInput = prompt(`[${corpName}] 실제 매수(예정) 가격을 입력해주세요.\n(기본값은 현재가 기준입니다)`, defaultBuyPrice);
             
-            if (userInput === null) return; // 취소 버튼 누르면 중단
-            const buyPrice = parseInt(userInput.replace(/,/g, '')) || aiBuyPrice;
-
-            const profitPrice1 = aiParsedStrategy['aiSellProfit1']?.price || 0;
-            const profitPrice2 = aiParsedStrategy['aiSellProfit2']?.price || 0;
-            const lossPrice = aiParsedStrategy['aiSellLoss1']?.price || 0;
+            if (userInput === null) return;
+            const buyPrice = parseInt(userInput.replace(/,/g, '')) || defaultBuyPrice;
+            if (buyPrice <= 0) {
+                notifyUser("올바른 매수가를 입력해주세요.");
+                return;
+            }
 
             const qData = globalQuantData ? globalQuantData[ticker] : null;
+
+            // 2. 차트 기준으로 1차·2차 목표 익절가 자동 산출
+            const chartTargets = calculateChartTargetPrices(buyPrice, qData);
+            const profitPrice1 = chartTargets.profitPrice1;
+            const profitPrice2 = chartTargets.profitPrice2;
+
+            // 3. 손절가는 AI 값 우선, 없으면 차트 지지선 기준 자동 계산
+            const lossPrice = aiParsedStrategy['aiSellLoss1']?.price || calculateChartLossPrice(buyPrice, qData);
+
             const pattern = qData && qData.chartPattern ? qData.chartPattern : "패턴 없음";
-            
-            // 🌟 2. 패턴 차트 이미지 주소 저장
             const chartImageUrl = qData && qData.hasPatternChart ? `./charts/${ticker}.png?v=${Date.now()}` : "";
 
             const today = new Date();
@@ -1374,17 +1490,19 @@
                 corpName: corpName,
                 buyPrice: buyPrice,
                 profitPrice1: profitPrice1,
+                profitLabel1: chartTargets.profitLabel1, // 어떤 차트 기준인지 저장
                 profitPrice2: profitPrice2,
+                profitLabel2: chartTargets.profitLabel2,
                 lossPrice: lossPrice,
                 pattern: pattern,
-                chartImageUrl: chartImageUrl // 🌟 이미지 주소 추가
+                chartImageUrl: chartImageUrl
             };
 
             userTradingJournal.unshift(newRecord);
             saveTradingJournalToLocal();
             renderTradingJournalTable();
 
-            notifyUser(`📸 [${corpName}] 타점과 차트가 매매일지에 기록되었습니다!`);
+            notifyUser(`📸 [${corpName}] 차트 기준 목표가로 매매일지에 기록되었습니다!`);
             window.scrollTo({ top: 0, behavior: 'smooth' });
         }
 
@@ -1433,7 +1551,10 @@
                     returnHtml = `<span class="font-bold ${color}">${sign}${returnRate.toFixed(2)}%</span>`;
                 }
 
-                // 🌟 3. 표 안에 차트 썸네일 이미지(스냅샷) 보여주기
+                // 차트 기준 라벨 표시 (예: 20일선, BB상단)
+                const p1Label = item.profitLabel1 ? `<span class="text-[10px] font-normal text-slate-500 ml-1">(${item.profitLabel1})</span>` : '';
+                const p2Label = item.profitLabel2 ? `<span class="text-[10px] font-normal text-slate-500 ml-1">(${item.profitLabel2})</span>` : '';
+
                 let imageHtml = '';
                 if (item.chartImageUrl) {
                     imageHtml = `
@@ -1455,8 +1576,8 @@
                         <div class="text-[11px] text-slate-500 mt-0.5">현재: ${currentPriceStr}원 (${returnHtml})</div>
                     </td>
                     <td class="p-2 text-right whitespace-nowrap align-middle">
-                        <div class="text-rose-700 font-bold text-[13px] mb-0.5">1차: ${item.profitPrice1 > 0 ? item.profitPrice1.toLocaleString()+'원' : '-'}</div>
-                        <div class="text-pink-600 font-bold text-[13px]">2차: ${item.profitPrice2 > 0 ? item.profitPrice2.toLocaleString()+'원' : '-'}</div>
+                        <div class="text-rose-700 font-bold text-[13px] mb-0.5">1차: ${item.profitPrice1 > 0 ? item.profitPrice1.toLocaleString()+'원' : '-'}${p1Label}</div>
+                        <div class="text-pink-600 font-bold text-[13px]">2차: ${item.profitPrice2 > 0 ? item.profitPrice2.toLocaleString()+'원' : '-'}${p2Label}</div>
                     </td>
                     <td class="p-2 text-right whitespace-nowrap align-middle">
                         <div class="text-blue-700 font-bold text-[13px]">${item.lossPrice > 0 ? item.lossPrice.toLocaleString()+'원' : '-'}</div>
@@ -1528,6 +1649,7 @@
             
             renderPortfolioTable();
             renderWatchlistTable();
+            renderTradingJournalTable();
             startAutoRefreshTimer(); 
         };
 
