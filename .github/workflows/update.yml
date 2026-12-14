@@ -2,7 +2,7 @@ name: Update Quant Data and Deploy Pages
 
 on:
   schedule:
-    - cron: '0 0-11 * * 1-5'
+    - cron: '10 0-11 * * 1-5'   # 한국시간 평일 09:10 ~ 20:10 매시 10분 실행 (09:00 정각 미체결 방지)
   workflow_dispatch:
 
 permissions:
@@ -22,24 +22,27 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: 📦 필요 라이브러리 설치
+      - name: 📦 필요 라이브러리 및 한글 폰트 설치
         run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-nanum
+          rm -rf ~/.cache/matplotlib
           python -m pip install --upgrade pip
-          pip install requests beautifulsoup4 pandas pykrx pandas-ta
+          pip install requests beautifulsoup4 pandas pykrx pandas-ta matplotlib
 
       - name: 🚀 데이터 수집 봇 실행
         run: python update_data.py
 
-      - name: 💾 결과 파일(quant_data.json) 커밋 및 푸시
+      - name: 💾 결과 파일(quant_data.json, charts) 커밋 및 푸시
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          git add quant_data.json
-          git diff --quiet && git diff --staged --quiet || (git commit -m "Auto-update quant data" && git push)
+          git add quant_data.json charts/
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Auto-update quant data & charts" && git push)
 
       - name: ⚙️ GitHub Pages 설정
         uses: actions/configure-pages@v4
-      
+
       - name: 📦 정적 파일 빌드(업로드 준비)
         uses: actions/upload-pages-artifact@v3
         with:
