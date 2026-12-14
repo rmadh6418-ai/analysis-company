@@ -3003,6 +3003,8 @@
                             </div>
                         </div>
 
+                        <!-- 🌟 오늘 장중 실시간 캔들 보완 바 -->
+                        <div id="todayLiveCandleBar" class="hidden w-full mb-1.5 px-3 py-1.5 bg-white border border-rose-200 rounded-lg shadow-sm flex flex-wrap items-center justify-between gap-2 text-xs"></div>
                         <div class="flex-1 w-full flex items-center justify-center overflow-hidden relative">
                             <img id="naver_img" src="https://ssl.pstatic.net/imgfinance/chart/item/candle/day/${cleanTicker}.png?sidcode=${timestamp}" 
                                  onerror="this.onerror=null; this.src='https://ssl.pstatic.net/imgfinance/chart/item/candle/day/${cleanTicker}.png?sidcode=' + Date.now();"
@@ -3017,16 +3019,101 @@
         function switchChartView(ticker, type) {
             const imgEl = document.getElementById('naver_img');
             const labelEl = document.getElementById('chartStatusLabel');
+            const liveBar = document.getElementById('todayLiveCandleBar');
             const ts = new Date().getTime();
         
             if (type === 'pattern') {
                 imgEl.src = `./charts/${ticker}.png?v=${ts}`;
                 labelEl.innerHTML = `<span class="text-rose-600 font-extrabold">📐 AI 자동 작도 차트 (${window.__currentDetectedBadge || '패턴 감지'})</span>`;
+                if (liveBar) {
+                    liveBar.classList.remove('hidden');
+                    renderTodayLiveCandleBar(ticker);
+                }
             } else {
                 const typeNames = { day: '일봉', week: '주봉', month: '월봉' };
                 imgEl.src = `https://ssl.pstatic.net/imgfinance/chart/item/candle/${type}/${ticker}.png?sidcode=${ts}`;
                 labelEl.innerHTML = `🟢 실시간 네이버 차트 (${typeNames[type]})`;
+                if (liveBar) liveBar.classList.add('hidden');
             }
+        }
+
+        // 🌟 AI 패턴선 보기 시 오늘(당일) 실시간 캔들 요약 바 자동 렌더링
+        async function renderTodayLiveCandleBar(ticker) {
+            const liveBar = document.getElementById('todayLiveCandleBar');
+            if (!liveBar) return;
+            liveBar.innerHTML = `<span class="text-slate-400 font-semibold animate-pulse">오늘 실시간 캔들 정보를 불러오는 중...</span>`;
+
+            const areas = await fetchNaverDirectJsonp(`SERVICE_ITEM:${ticker}`);
+            if (!areas || !areas[0] || !areas[0].datas || !areas[0].datas[0]) {
+                liveBar.innerHTML = `<span class="text-slate-400">실시간 캔들 정보를 불러오지 못했습니다.</span>`;
+                return;
+            }
+
+            const st = areas[0].datas[0];
+            const open = Number(st.ov || 0);
+            const high = Number(st.hv || 0);
+            const low = Number(st.lv || 0);
+            const close = Number(st.nv || 0);
+            const rf = String(st.rf || "3");
+            const isUpDay = ["1", "2"].includes(rf);
+            const isDownDay = ["4", "5"].includes(rf);
+            const cr = Math.abs(parseFloat(st.cr || 0)).toFixed(2);
+            const rateSign = isUpDay ? "+" : (isDownDay ? "-" : "");
+            const rateColor = isUpDay ? "text-red-600" : (isDownDay ? "text-blue-600" : "text-slate-600");
+
+            const now = new Date();
+            const todayLabel = `${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')}`;
+
+            // 장 시작 전이거나 시가 데이터가 0인 경우 예외 처리
+            if (open <= 0 || high <= 0 || low <= 0) {
+                liveBar.innerHTML = `
+                    <div class="flex items-center gap-2">
+                        <span class="bg-slate-700 text-white text-[10px] font-bold px-1.5 py-0.5 rounded">TODAY ${todayLabel}</span>
+                        <span class="font-bold text-slate-600">장 시작 전 · 현재가 ${close.toLocaleString()}원</span>
+                    </div>
+                `;
+                return;
+            }
+
+            // 한국식 캔들 색상 (양봉: 빨강, 음봉: 파랑, 도지: 회색)
+            const isBull = close > open;
+            const isBear = close < open;
+            const candleColor = isBull ? "#ef4444" : (isBear ? "#2563eb" : "#64748b");
+            const candleName = isBull ? "양봉" : (isBear ? "음봉" : "도지");
+            const badgeCls = isBull
+                ? "bg-red-50 text-red-600 border-red-200"
+                : (isBear ? "bg-blue-50 text-blue-600 border-blue-200" : "bg-slate-100 text-slate-600 border-slate-200");
+
+            // 미니 실시간 캔들 SVG 계산
+            const range = high - low;
+            const toY = (p) => range > 0 ? (2 + ((high - p) / range) * 28) : 16;
+            const yHigh = toY(high);
+            const yLow = toY(low);
+            const yBodyTop = toY(Math.max(open, close));
+            const yBodyBottom = toY(Math.min(open, close));
+            const bodyHeight = Math.max(2, yBodyBottom - yBodyTop);
+
+            const miniCandleSvg = `
+                <svg width="16" height="32" viewBox="0 0 16 32" class="shrink-0">
+                    <line x1="8" y1="${yHigh.toFixed(1)}" x2="8" y2="${yLow.toFixed(1)}" stroke="${candleColor}" stroke-width="1.8"/>
+                    <rect x="4" y="${yBodyTop.toFixed(1)}" width="8" height="${bodyHeight.toFixed(1)}" fill="${candleColor}" rx="0.8"/>
+                </svg>
+            `;
+
+            liveBar.innerHTML = `
+                <div class="flex items-center gap-2">
+                    ${miniCandleSvg}
+                    <span class="bg-rose-600 text-white text-[10px] font-extrabold px-1.5 py-0.5 rounded">실시간 ${todayLabel}</span>
+                    <span class="text-[11px] font-extrabold px-1.5 py-0.5 rounded border ${badgeCls}">${candleName}</span>
+                    <span class="font-extrabold text-slate-800">${close.toLocaleString()}원</span>
+                    <span class="font-extrabold ${rateColor}">(${rateSign}${cr}%)</span>
+                </div>
+                <div class="flex items-center gap-3 text-[11px] text-slate-600 font-semibold">
+                    <span>시 <b class="text-slate-800">${open.toLocaleString()}</b></span>
+                    <span>고 <b class="text-red-600">${high.toLocaleString()}</b></span>
+                    <span>저 <b class="text-blue-600">${low.toLocaleString()}</b></span>
+                </div>
+            `;
         }
 
         async function loadNews(corpName) {
