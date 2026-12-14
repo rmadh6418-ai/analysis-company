@@ -213,15 +213,14 @@ def _normalize_yyyymmdd(value):
 
 
 def fetch_daily_chart_data(session, ticker, basic_data=None):
-    """네이버 최신 일봉 API를 우선 사용하고, 실패 시 가격 API/fchart로 대체한다.
+    """네이버 최신 일봉 API를 우선 사용하고, 당일 캔들이 빠졌으면 fchart와 실시간 시세로 보정한다.
 
     반환: dates, opens, highs, lows, closes, volumes, source
     dates는 YYYYMMDD이며 모든 배열은 오래된 날짜부터 최신 날짜 순서다.
-    장중에는 실시간 폴링 데이터로 오늘 일봉을 추가/갱신한다.
     """
     today = _kst_now().strftime("%Y%m%d")
     start_date = (_kst_now() - timedelta(days=300)).strftime("%Y%m%d")
-    rows = []
+    by_date = {}
     source = ""
 
     # 1) 최신 네이버 차트 API
@@ -243,15 +242,15 @@ def fetch_daily_chart_data(session, ticker, basic_data=None):
             l = _to_float(item.get("lowPrice"))
             c = _to_float(item.get("closePrice"))
             v = _to_float(item.get("accumulatedTradingVolume"), 0)
-            if date and None not in (o, h, l, c):
-                rows.append((date, o, h, l, c, v or 0))
-        if rows:
+            if date and all(val is not None and val > 0 for val in (o, h, l, c)):
+                by_date[date] = (date, o, h, l, c, v or 0)
+        if by_date:
             source = "NAVER_CHART_API"
     except Exception as exc:
         print(f"[{ticker}] 최신 차트 API 실패: {exc}")
 
-    # 2) 모바일 가격 이력 API 백업
-    if not rows:
+    # 2) 모바일 가격 이력 API 백업 (1단계 실패 시)
+    if not by_date:
         try:
             url = f"https://m.stock.naver.com/api/stock/{ticker}/price?pageSize=150&page=1"
             response = session.get(url, timeout=10)
@@ -268,75 +267,89 @@ def fetch_daily_chart_data(session, ticker, basic_data=None):
                 l = _to_float(item.get("lowPrice"))
                 c = _to_float(item.get("closePrice"))
                 v = _to_float(item.get("accumulatedTradingVolume"), 0)
-                if date and None not in (o, h, l, c):
-                    rows.append((date, o, h, l, c, v or 0))
-            if rows:
+                if date and all(val is not None and val > 0 for val in (o, h, l, c)):
+                    by_date[date] = (date, o, h, l, c, v or 0)
+            if by_date:
                 source = "NAVER_PRICE_API"
         except Exception as exc:
             print(f"[{ticker}] 모바일 가격 이력 API 실패: {exc}")
 
-    # 3) 기존 fchart XML 백업
-    if not rows:
+    # 3) fchart XML 보완: 데이터가 비었거나 '오늘 날짜 캔들'이 아직 없으면 실행
+    need_fchart = (not by_date) or (max(by_date) < today)
+    if need_fchart:
         try:
+            is_full_fallback = (len(by_date) == 0)
+            latest_existing = max(by_date) if by_date else ""
             url = (
                 f"https://fchart.stock.naver.com/sise.nhn?symbol={ticker}"
                 f"&timeframe=day&count=180&requestType=0&_={int(time.time() * 1000)}"
             )
             response = session.get(url, timeout=10)
             response.raise_for_status()
+            added_today_from_fchart = False
             for data_str in re.findall(r'<item\s+data="([^"]+)"', response.text):
                 parts = data_str.split("|")
                 if len(parts) < 6:
                     continue
                 date = _normalize_yyyymmdd(parts[0])
-                values = [_to_float(x) for x in parts[1:6]]
-                if date and None not in values:
-                    rows.append((date, *values))
-            if rows:
+                o, h, l, c, v = [_to_float(x) for x in parts[1:6]]
+                if not date or not all(val is not None and val > 0 for val in (o, h, l, c)):
+                    continue
+                if is_full_fallback:
+                    by_date[date] = (date, o, h, l, c, v or 0)
+                elif date > latest_existing:
+                    by_date[date] = (date, o, h, l, c, v or 0)
+                    added_today_from_fchart = True
+            if is_full_fallback and by_date:
                 source = "NAVER_FCHART_FALLBACK"
+            elif added_today_from_fchart:
+                source += "+FCHART_TODAY"
         except Exception as exc:
-            print(f"[{ticker}] fchart 백업 실패: {exc}")
+            print(f"[{ticker}] fchart 보완 실패: {exc}")
 
-    # 날짜 기준 중복 제거 및 정렬. 최신 150개만 기술지표에 사용한다.
-    by_date = {}
-    for row in rows:
-        by_date[row[0]] = row
-    rows = [by_date[d] for d in sorted(by_date)][-150:]
-
-    # 4) 장중 실시간 시세로 당일 봉 보정. OPEN일 때만 수행해 휴장일 가짜 봉을 막는다.
+    # 4) 장중 및 장마감 후 실시간 시세로 당일 봉 최종 보정 (UTF-8 / EUC-KR 인코딩 완벽 대응)
     try:
+        basic_trade_date = _normalize_yyyymmdd((basic_data or {}).get("localTradedAt"))
         realtime_url = (
             "https://polling.finance.naver.com/api/realtime"
             f"?query=SERVICE_ITEM:{ticker}"
         )
         rt_res = session.get(realtime_url, timeout=5)
         rt_res.raise_for_status()
-        rt_json = rt_res.json()
+
+        # 네이버 polling API는 한글 종목명을 EUC-KR(CP949)로 내려보내므로 안전하게 디코딩
+        try:
+            rt_text = rt_res.content.decode("utf-8")
+        except UnicodeDecodeError:
+            rt_text = rt_res.content.decode("cp949", errors="ignore")
+        rt_json = json.loads(rt_text)
+
         areas = rt_json.get("result", {}).get("areas", [])
         rt_data = areas[0].get("datas", [])[0] if areas and areas[0].get("datas") else {}
         market_status = str(rt_data.get("ms", rt_data.get("marketStatus", ""))).upper()
-        rt_date = _normalize_yyyymmdd(rt_data.get("localTradedAt")) or today
 
-        if market_status == "OPEN" and rt_date == today:
+        # 장중(OPEN)이거나, 네이버 기본 API의 최근 거래일이 오늘(평일 장마감 포함)일 때만 반영
+        is_trading_today = (market_status == "OPEN") or (basic_trade_date == today)
+
+        if is_trading_today:
             rt_close = _to_float(rt_data.get("nv", rt_data.get("closePrice")))
             rt_open = _to_float(rt_data.get("ov", rt_data.get("openPrice")))
             rt_high = _to_float(rt_data.get("hv", rt_data.get("highPrice")))
             rt_low = _to_float(rt_data.get("lv", rt_data.get("lowPrice")))
             rt_volume = _to_float(rt_data.get("aq", rt_data.get("accumulatedTradingVolume")), 0)
-            if None not in (rt_open, rt_high, rt_low, rt_close):
-                today_row = (today, rt_open, rt_high, rt_low, rt_close, rt_volume or 0)
-                if rows and rows[-1][0] == today:
-                    rows[-1] = today_row
-                else:
-                    rows.append(today_row)
+
+            # 시가/고가/저가/현재가가 모두 0보다 클 때만 당일 봉으로 반영 (장 시작 전 0원 방어)
+            if all(val is not None and val > 0 for val in (rt_open, rt_high, rt_low, rt_close)):
+                by_date[today] = (today, rt_open, rt_high, rt_low, rt_close, rt_volume or 0)
                 source += "+REALTIME" if source else "REALTIME"
     except Exception as exc:
-        # 실시간 보정 실패는 과거 일봉 데이터 사용에 영향을 주지 않는다.
         print(f"[{ticker}] 실시간 일봉 보정 생략: {exc}")
 
-    if not rows:
+    if not by_date:
         raise RuntimeError(f"{ticker}: 네이버 일봉 데이터를 가져오지 못했습니다.")
 
+    # 날짜순 정렬 후 최신 150개 봉만 사용
+    rows = [by_date[d] for d in sorted(by_date)][-150:]
     dates = [r[0] for r in rows]
     opens = [r[1] for r in rows]
     highs = [r[2] for r in rows]
@@ -344,7 +357,6 @@ def fetch_daily_chart_data(session, ticker, basic_data=None):
     closes = [r[4] for r in rows]
     volumes = [r[5] for r in rows]
     return dates, opens, highs, lows, closes, volumes, source
-
 
 # ================= AI 10대 패턴 자동 작도 차트 생성기 (돌파완료 / 돌파임박 구분 버전) ================= #
 def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, primary_pattern, status_tag="돌파완료", dates=None):
