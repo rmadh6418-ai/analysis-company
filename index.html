@@ -2954,17 +2954,22 @@
             const tvLink = `https://kr.tradingview.com/chart/?symbol=KRX%3A${cleanTicker}`;
             const naverLink = `https://finance.naver.com/item/fchart.naver?code=${cleanTicker}`;
 
-            // 10대 패턴 감지 여부 확인
+            // 10대 패턴 감지 여부 확인 (오늘 실제로 생성된 차트만 버튼 표시)
             let hasPatternChart = false;
             let detectedBadgeText = '';
+            let chartBaseDate = '';
             if (globalQuantData && globalQuantData[cleanTicker]) {
-                const cp = globalQuantData[cleanTicker].chartPattern || '';
+                const qItem = globalQuantData[cleanTicker];
+                const cp = qItem.chartPattern || '';
                 const target10 = ["역헤드앤숄더", "컵앤핸들", "상승 삼각수렴", "불 플래그", "하락 쐐기형", "삼중 바닥", "원형 바닥", "불 페넌트", "상승 박스권", "V자형 반등"];
                 const matched = target10.filter(p => cp.includes(p));
                 const statePrefix = cp.includes('돌파완료') ? '⚡돌파완료 · ' : (cp.includes('돌파임박') ? '⏳돌파임박 · ' : '');
-                if (matched.length > 0 || globalQuantData[cleanTicker].hasPatternChart) {
+
+                // ✅ 수정: 파이썬이 오늘 실제로 차트를 저장(hasPatternChart === true)한 경우에만 버튼 활성화
+                if (qItem.hasPatternChart === true) {
                     hasPatternChart = true;
-                    detectedBadgeText = statePrefix + matched.join(' · ');
+                    detectedBadgeText = statePrefix + (matched.join(' · ') || '패턴 감지');
+                    chartBaseDate = qItem.chartDate || '';
                 }
             }
 
@@ -3014,6 +3019,7 @@
                 </div>
             `;
             window.__currentDetectedBadge = detectedBadgeText;
+            window.__currentChartDate = chartBaseDate;
         }
 
         function switchChartView(ticker, type) {
@@ -3021,15 +3027,36 @@
             const labelEl = document.getElementById('chartStatusLabel');
             const liveBar = document.getElementById('todayLiveCandleBar');
             const ts = new Date().getTime();
-        
+
             if (type === 'pattern') {
+                // ✅ 오늘 이미지가 없을 때 깨진 화면 대신 네이버 일봉으로 안전하게 복구
+                imgEl.onerror = function() {
+                    imgEl.onerror = null;
+                    notifyUser("오늘 기준 AI 작도 이미지가 없어 실시간 일봉 차트로 전환합니다.");
+                    switchChartView(ticker, 'day');
+                };
+
                 imgEl.src = `./charts/${ticker}.png?v=${ts}`;
-                labelEl.innerHTML = `<span class="text-rose-600 font-extrabold">📐 AI 자동 작도 차트 (${window.__currentDetectedBadge || '패턴 감지'})</span>`;
+
+                // ✅ 한국 시간(KST) 기준 오늘 날짜와 비교해서 기준일 배지 표시
+                const chartDate = window.__currentChartDate || '';
+                let dateBadgeHtml = '';
+                if (chartDate) {
+                    const kstNow = new Date(Date.now() + 9 * 60 * 60 * 1000);
+                    const todayKst = kstNow.toISOString().slice(0, 10);
+                    const badgeStyle = (chartDate === todayKst)
+                        ? 'bg-emerald-100 text-emerald-700 border-emerald-200'
+                        : 'bg-amber-100 text-amber-800 border-amber-300';
+                    dateBadgeHtml = ` <span class="text-[10px] px-1.5 py-0.5 rounded border ${badgeStyle} ml-1">📅 ${chartDate} 기준</span>`;
+                }
+
+                labelEl.innerHTML = `<span class="text-rose-600 font-extrabold">📐 AI 자동 작도 차트 (${window.__currentDetectedBadge || '패턴 감지'})</span>${dateBadgeHtml}`;
                 if (liveBar) {
                     liveBar.classList.remove('hidden');
                     renderTodayLiveCandleBar(ticker);
                 }
             } else {
+                imgEl.onerror = null;
                 const typeNames = { day: '일봉', week: '주봉', month: '월봉' };
                 imgEl.src = `https://ssl.pstatic.net/imgfinance/chart/item/candle/${type}/${ticker}.png?sidcode=${ts}`;
                 labelEl.innerHTML = `🟢 실시간 네이버 차트 (${typeNames[type]})`;
