@@ -1567,17 +1567,137 @@
             };
         }
 
-        function recordTradingJournal() {
+        // ==============================================================
+        // 📸 등록일 AI 작도 차트 영구 스냅샷 저장 엔진 (IndexedDB + 구글 드라이브 옵션)
+        // ==============================================================
+        const JOURNAL_CHART_DB = 'AiQuantJournalChartDB';
+        const JOURNAL_CHART_STORE = 'charts';
+        const journalChartRuntimeCache = {};
+
+        // ★ HTML만 먼저 수정할 때는 false 유지 (현재 기기에 영구 저장)
+        // ★ 아래 2번의 구글 Apps Script(GAS) 코드를 추가·재배포한 뒤 true 로 바꾸면 PC·폰·태블릿 자동 동기화
+        const ENABLE_DRIVE_CHART_UPLOAD = false;
+
+        function openJournalChartDB() {
+            return new Promise((resolve, reject) => {
+                if (!window.indexedDB) { reject(new Error('IndexedDB 미지원')); return; }
+                const req = indexedDB.open(JOURNAL_CHART_DB, 1);
+                req.onupgradeneeded = (e) => {
+                    const db = e.target.result;
+                    if (!db.objectStoreNames.contains(JOURNAL_CHART_STORE)) {
+                        db.createObjectStore(JOURNAL_CHART_STORE);
+                    }
+                };
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+        }
+
+        async function saveJournalChartLocal(journalId, dataUrl) {
+            try {
+                const db = await openJournalChartDB();
+                return await new Promise((resolve) => {
+                    const tx = db.transaction(JOURNAL_CHART_STORE, 'readwrite');
+                    tx.objectStore(JOURNAL_CHART_STORE).put(dataUrl, String(journalId));
+                    tx.oncomplete = () => resolve(true);
+                    tx.onerror = () => resolve(false);
+                });
+            } catch (e) {
+                console.warn("로컬 AI 차트 저장 실패:", e);
+                return false;
+            }
+        }
+
+        async function loadJournalChartLocal(journalId) {
+            try {
+                const db = await openJournalChartDB();
+                return await new Promise((resolve) => {
+                    const tx = db.transaction(JOURNAL_CHART_STORE, 'readonly');
+                    const req = tx.objectStore(JOURNAL_CHART_STORE).get(String(journalId));
+                    req.onsuccess = () => resolve(req.result || null);
+                    req.onerror = () => resolve(null);
+                });
+            } catch (e) {
+                return null;
+            }
+        }
+
+        async function deleteJournalChartLocal(journalId) {
+            try {
+                delete journalChartRuntimeCache[String(journalId)];
+                const db = await openJournalChartDB();
+                return await new Promise((resolve) => {
+                    const tx = db.transaction(JOURNAL_CHART_STORE, 'readwrite');
+                    tx.objectStore(JOURNAL_CHART_STORE).delete(String(journalId));
+                    tx.oncomplete = () => resolve(true);
+                    tx.onerror = () => resolve(false);
+                });
+            } catch (e) {
+                return false;
+            }
+        }
+
+        // 등록 시점의 ./charts/{종목코드}.png 를 그대로 캡처
+        async function captureTodayAiChart(ticker) {
+            const normTicker = normalizeTicker(ticker);
+            const url = `./charts/${normTicker}.png?v=${Date.now()}`;
+            try {
+                const res = await fetch(url, { cache: 'no-store' });
+                if (!res.ok) return null;
+                const contentType = res.headers.get('content-type') || '';
+                if (contentType && !contentType.startsWith('image/')) return null;
+
+                const blob = await res.blob();
+                if (!blob || blob.size < 100) return null;
+
+                return await new Promise((resolve) => {
+                    const reader = new FileReader();
+                    reader.onloadend = () => resolve(reader.result);
+                    reader.onerror = () => resolve(null);
+                    reader.readAsDataURL(blob);
+                });
+            } catch (e) {
+                console.warn("AI 작도 차트 캡처 실패:", e);
+                return null;
+            }
+        }
+
+        // (옵션) 구글 드라이브에 PNG 영구 업로드 -> 짧은 URL 반환
+        async function uploadJournalChartToDrive(journalId, ticker, dateStr, dataUrl) {
+            if (!ENABLE_DRIVE_CHART_UPLOAD || !GAS_URL || !dataUrl) return null;
+            try {
+                const safeDate = String(dateStr || '').replace(/\./g, '');
+                const base64Body = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+                const res = await fetch(GAS_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify({
+                        action: 'uploadJournalChart',
+                        fileName: `${safeDate}_${normalizeTicker(ticker)}_${journalId}.png`,
+                        mimeType: 'image/png',
+                        imageBase64: base64Body
+                    })
+                });
+                if (!res.ok) return null;
+                const json = await res.json();
+                return (json && json.ok && json.imageUrl) ? json.imageUrl : null;
+            } catch (e) {
+                console.warn("구글 드라이브 차트 업로드 실패:", e);
+                return null;
+            }
+        }
+
+        async function recordTradingJournal() {
             if (!lastFetchedData || !lastFetchedData.ticker) {
                 notifyUser("먼저 종목을 분석한 뒤 기록해주세요.");
                 return;
             }
 
-            const ticker = lastFetchedData.ticker;
+            const ticker = normalizeTicker(lastFetchedData.ticker);
             const corpName = lastFetchedData.corpName;
-            
+
             // 1. 보유 포트폴리오에 있는 종목이면 평단가를 기본값으로 사용
-            const portMatch = userPortfolio.find(p => p.ticker === ticker);
+            const portMatch = userPortfolio.find(p => normalizeTicker(p.ticker) === ticker);
             const defaultBuyPrice = (portMatch && Number(portMatch.avgPrice) > 0)
                 ? Number(portMatch.avgPrice)
                 : (parseInt(String(lastFetchedData.price).replace(/[^0-9]/g, ''), 10) || aiParsedStrategy['aiBuyDown1']?.price || 0);
@@ -1585,7 +1705,7 @@
                 ? "(보유 종목이므로 포트폴리오 평단가가 기본 입력됩니다)"
                 : "(기본값은 현재가 기준입니다)";
             const userInput = prompt(`[${corpName}] 실제 매수(예정) 가격을 입력해주세요.\n${promptGuide}`, defaultBuyPrice);
-            
+
             if (userInput === null) return;
             const buyPrice = parseInt(userInput.replace(/[^0-9]/g, ''), 10) || defaultBuyPrice;
             if (buyPrice <= 0) {
@@ -1594,27 +1714,33 @@
             }
 
             const qData = globalQuantData ? globalQuantData[ticker] : null;
-
-            // 2. 차트 기준으로 1차·2차 목표 익절가 자동 산출
             const chartTargets = calculateChartTargetPrices(buyPrice, qData);
             const profitPrice1 = chartTargets.profitPrice1;
             const profitPrice2 = chartTargets.profitPrice2;
-
-            // 3. 손절가는 AI 값 우선, 없으면 차트 지지선 기준 자동 계산
             const lossPrice = aiParsedStrategy['aiSellLoss1']?.price || calculateChartLossPrice(buyPrice, qData);
-
             const pattern = qData && qData.chartPattern ? qData.chartPattern : "패턴 없음";
-            // 패턴 차트가 있으면 AI 패턴 차트를, 일반 종목이면 네이버 일봉 차트를 기본 저장
-            const cpText = qData && qData.chartPattern ? qData.chartPattern : "";
-            const target10 = ["역헤드앤숄더", "컵앤핸들", "상승 삼각수렴", "불 플래그", "하락 쐐기형", "삼중 바닥", "원형 바닥", "불 페넌트", "상승 박스권", "V자형 반등"];
-            const hasPattern = Boolean(qData && (qData.hasPatternChart || target10.some(p => cpText.includes(p))));
-            const chartImageUrl = hasPattern
-                ? `./charts/${ticker}.png`
-                : `https://ssl.pstatic.net/imgfinance/chart/item/candle/day/${ticker}.png`;
 
             const today = new Date();
-            const dateStr = `${today.getFullYear()}.${String(today.getMonth()+1).padStart(2, '0')}.${String(today.getDate()).padStart(2, '0')}`;
+            const dateStr = `${today.getFullYear()}.${String(today.getMonth() + 1).padStart(2, '0')}.${String(today.getDate()).padStart(2, '0')}`;
             const id = Date.now().toString();
+
+            notifyUser(`📸 [${corpName}] 오늘자 AI 작도 차트를 저장하는 중...`);
+
+            // 2. 등록 시점의 AI 작도 차트(./charts/종목코드.png)를 이미지 그대로 스냅샷 저장
+            let chartImageUrl = "";
+            const snapshotDataUrl = await captureTodayAiChart(ticker);
+
+            if (snapshotDataUrl) {
+                journalChartRuntimeCache[id] = snapshotDataUrl;
+                await saveJournalChartLocal(id, snapshotDataUrl);
+                chartImageUrl = `idb:${id}`;
+
+                // 구글 드라이브 동기화가 켜져 있으면 드라이브에도 영구 보관
+                const driveUrl = await uploadJournalChartToDrive(id, ticker, dateStr, snapshotDataUrl);
+                if (driveUrl) {
+                    chartImageUrl = driveUrl;
+                }
+            }
 
             const newRecord = {
                 id: id,
@@ -1635,18 +1761,23 @@
             saveTradingJournalToLocal();
             renderTradingJournalTable();
 
-            notifyUser(`📸 [${corpName}] 차트 기준 목표가로 매매일지에 기록되었습니다!`);
+            if (snapshotDataUrl) {
+                notifyUser(`📸 [${corpName}] 등록일 AI 작도 차트와 함께 매매일지에 기록되었습니다!`);
+            } else {
+                notifyUser(`📝 [${corpName}] 매매일지가 기록되었습니다. (오늘자 AI 작도 차트 파일 없음)`);
+            }
             window.scrollTo({ top: 0, behavior: 'smooth' });
         }
 
         function saveTradingJournalToLocal() {
-            try { localStorage.setItem('userTradingJournalList', JSON.stringify(userTradingJournal)); } catch(e) {}
+            try { localStorage.setItem('userTradingJournalList', JSON.stringify(userTradingJournal)); } catch (e) {}
             saveToGoogleCloud();
         }
 
         function deleteTradingJournal(id, corpName) {
-            if(confirm(`[${corpName}] 종목을 매도하셨습니까?\n매매 일지에서 삭제하시겠습니까?`)) {
-                userTradingJournal = userTradingJournal.filter(item => item.id !== id);
+            if (confirm(`[${corpName}] 종목을 매도하셨습니까?\n매매 일지에서 삭제하시겠습니까?`)) {
+                userTradingJournal = userTradingJournal.filter(item => String(item.id) !== String(id));
+                deleteJournalChartLocal(id);
                 saveTradingJournalToLocal();
                 renderTradingJournalTable();
                 notifyUser(`✅ [${corpName}] 매매 기록이 정상적으로 삭제되었습니다.`);
@@ -1663,13 +1794,13 @@
             }
 
             let html = '';
-            userTradingJournal.forEach(item => {
-                const normTicker = normalizeTicker(item.ticker);
+            const pendingIdbLoads = [];
 
-                // 포트폴리오와 동일한 함수로 현재가 조회
+            userTradingJournal.forEach(item => {
+                const itemId = String(item.id);
+                const normTicker = normalizeTicker(item.ticker);
                 const { priceNum: currentPrice, priceStr: currentPriceStr } = getUnifiedCurrentPrice(normTicker);
 
-                // 보유 포트폴리오에 동일 종목이 있으면 평단가(avgPrice)를 기준 매수가로 자동 동기화
                 const portMatch = userPortfolio.find(p => normalizeTicker(p.ticker) === normTicker);
                 const baseBuyPrice = (portMatch && Number(portMatch.avgPrice) > 0)
                     ? Number(portMatch.avgPrice)
@@ -1687,28 +1818,43 @@
                     returnHtml = `<span class="font-bold ${color}">${sign}${returnRate.toFixed(2)}%</span>`;
                 }
 
-                // 차트 기준 라벨 표시 (예: 20일선, BB상단)
                 const p1Label = item.profitLabel1 ? `<span class="text-[10px] font-normal text-slate-500 ml-1">(${item.profitLabel1})</span>` : '';
                 const p2Label = item.profitLabel2 ? `<span class="text-[10px] font-normal text-slate-500 ml-1">(${item.profitLabel2})</span>` : '';
-
-                // 차트 이미지 경로 설정 (저장된 차트가 없거나 깨지면 네이버 일봉 차트로 자동 대체)
-                const fallbackChartUrl = `https://ssl.pstatic.net/imgfinance/chart/item/candle/day/${normTicker}.png`;
-                const baseChartUrl = (item.chartImageUrl && item.chartImageUrl.trim())
-                    ? item.chartImageUrl.split('?')[0]
-                    : fallbackChartUrl;
-                const displayUrl = `${baseChartUrl}?v=${Date.now()}`;
                 const safeCorpName = String(item.corpName || '').replace(/'/g, "\\'");
+                const rawUrl = String(item.chartImageUrl || '').trim();
 
-                const imageHtml = `
-                <div class="mt-1.5">
-                    <button type="button" onclick="openJournalChartModal('${safeCorpName}', '${item.date}', '${baseChartUrl}', '${fallbackChartUrl}')" class="group inline-flex items-center gap-1.5 text-left" title="클릭하여 차트 크게 보기">
-                        <img src="${displayUrl}"
-                             onerror="this.onerror=null; this.src='${fallbackChartUrl}?sidcode=' + Date.now();"
-                             alt="${item.corpName} 차트"
-                             class="h-12 w-20 object-cover border border-slate-300 rounded shadow-sm bg-white group-hover:border-indigo-500 transition">
-                        <span class="text-[10px] font-bold text-indigo-600 group-hover:underline whitespace-nowrap">🔍 크게보기</span>
-                    </button>
-                </div>`;
+                // 네이버 실시간 차트는 절대 사용하지 않고, 등록 당시 저장된 AI 작도 차트만 표시
+                let imageHtml = `<div class="mt-1 text-[10px] text-slate-400">AI 작도 차트 없음</div>`;
+
+                if (rawUrl && !rawUrl.includes('pstatic.net')) {
+                    const isIdb = rawUrl.startsWith('idb:');
+                    const cachedSrc = journalChartRuntimeCache[itemId] || '';
+
+                    if (isIdb) {
+                        if (!cachedSrc) pendingIdbLoads.push(itemId);
+                        imageHtml = `
+                        <div class="mt-1.5" id="journal_chart_wrap_${itemId}">
+                            <button type="button" onclick="openJournalChartModal('${itemId}', '${safeCorpName}', '${item.date}')" class="group inline-flex items-center gap-1.5 text-left" title="클릭하여 등록일 AI 작도 차트 크게 보기">
+                                <img id="journal_img_${itemId}" src="${cachedSrc}" alt="${item.corpName} AI 작도 차트"
+                                     class="h-12 w-20 object-cover border border-slate-300 rounded shadow-sm bg-white group-hover:border-indigo-500 transition ${cachedSrc ? '' : 'hidden'}">
+                                <span class="text-[10px] font-bold text-rose-600 group-hover:underline whitespace-nowrap">📐 등록일 차트</span>
+                            </button>
+                        </div>`;
+                    } else {
+                        // 구글 드라이브 영구 URL 또는 과거 ./charts/ 경로
+                        const displayUrl = rawUrl.startsWith('./charts/') ? `${rawUrl.split('?')[0]}?v=${Date.now()}` : rawUrl;
+                        imageHtml = `
+                        <div class="mt-1.5" id="journal_chart_wrap_${itemId}">
+                            <button type="button" onclick="openJournalChartModal('${itemId}', '${safeCorpName}', '${item.date}')" class="group inline-flex items-center gap-1.5 text-left" title="클릭하여 등록일 AI 작도 차트 크게 보기">
+                                <img id="journal_img_${itemId}" src="${displayUrl}"
+                                     onerror="handleJournalChartImgError('${itemId}')"
+                                     alt="${item.corpName} AI 작도 차트"
+                                     class="h-12 w-20 object-cover border border-slate-300 rounded shadow-sm bg-white group-hover:border-indigo-500 transition">
+                                <span class="text-[10px] font-bold text-rose-600 group-hover:underline whitespace-nowrap">📐 등록일 차트</span>
+                            </button>
+                        </div>`;
+                    }
+                }
 
                 html += `
                 <tr class="hover:bg-slate-50 transition border-b">
@@ -1732,42 +1878,90 @@
                         ${imageHtml}
                     </td>
                     <td class="p-2 text-center whitespace-nowrap align-middle">
-                        <button onclick="deleteTradingJournal('${item.id}', '${safeCorpName}')" class="text-[11px] bg-slate-200 text-slate-600 hover:bg-rose-50 hover:text-rose-600 px-2 py-1 rounded transition font-bold border border-slate-300 hover:border-rose-200">매도 / 삭제</button>
+                        <button onclick="deleteTradingJournal('${itemId}', '${safeCorpName}')" class="text-[11px] bg-slate-200 text-slate-600 hover:bg-rose-50 hover:text-rose-600 px-2 py-1 rounded transition font-bold border border-slate-300 hover:border-rose-200">매도 / 삭제</button>
                     </td>
                 </tr>
                 `;
             });
             tbody.innerHTML = html;
+
+            // IndexedDB에 저장된 등록일 AI 작도 차트 불러와서 화면에 표시
+            pendingIdbLoads.forEach(async (itemId) => {
+                const dataUrl = await loadJournalChartLocal(itemId);
+                const imgEl = document.getElementById(`journal_img_${itemId}`);
+                const wrapEl = document.getElementById(`journal_chart_wrap_${itemId}`);
+                if (dataUrl && imgEl) {
+                    journalChartRuntimeCache[itemId] = dataUrl;
+                    imgEl.src = dataUrl;
+                    imgEl.classList.remove('hidden');
+                } else if (wrapEl) {
+                    wrapEl.innerHTML = `<div class="mt-1 text-[10px] text-slate-400">저장 기기에서만 보기 가능</div>`;
+                }
+            });
         }
 
-        // 🖼️ 매매일지 차트 확대 모달 열기 함수
-        function openJournalChartModal(corpName, dateStr, chartUrl, fallbackUrl) {
+        async function handleJournalChartImgError(itemId) {
+            const imgEl = document.getElementById(`journal_img_${itemId}`);
+            const wrapEl = document.getElementById(`journal_chart_wrap_${itemId}`);
+            // 구글 드라이브 URL 로딩 실패 시 로컬 스냅샷이 있으면 복구
+            const localData = journalChartRuntimeCache[itemId] || await loadJournalChartLocal(itemId);
+            if (localData && imgEl) {
+                journalChartRuntimeCache[itemId] = localData;
+                imgEl.onerror = null;
+                imgEl.src = localData;
+                return;
+            }
+            if (wrapEl) {
+                wrapEl.innerHTML = `<div class="mt-1 text-[10px] text-slate-400">AI 작도 차트 없음</div>`;
+            }
+        }
+
+        // 🖼️ 등록일 AI 작도 차트 확대 모달 열기
+        async function openJournalChartModal(itemId, corpName, dateStr) {
             const modal = document.getElementById('journalChartModal');
             if (!modal) {
-                notifyUser("차트 확대 모달(수정 4번 HTML)이 추가되지 않았습니다.");
+                notifyUser("차트 확대 모달(journalChartModal) HTML이 필요합니다.");
                 return;
             }
             const titleEl = document.getElementById('journalChartModalTitle');
             const imgEl = document.getElementById('journalChartModalImg');
             const linkEl = document.getElementById('journalChartOriginLink');
 
-            titleEl.textContent = `📈 ${corpName} 매매일지 차트 (${dateStr})`;
-            const freshUrl = `${chartUrl}?v=${Date.now()}`;
+            const item = userTradingJournal.find(j => String(j.id) === String(itemId));
+            let targetSrc = journalChartRuntimeCache[String(itemId)] || await loadJournalChartLocal(itemId);
 
-            // 패턴 차트 파일이 없으면 네이버 일봉 차트로 자동 전환
-            imgEl.onerror = function() {
-                this.onerror = null;
-                const fbFresh = `${fallbackUrl}?sidcode=${Date.now()}`;
-                this.src = fbFresh;
-                linkEl.href = fbFresh;
-            };
+            if (!targetSrc && item && item.chartImageUrl && !item.chartImageUrl.startsWith('idb:')) {
+                targetSrc = item.chartImageUrl.startsWith('./charts/')
+                    ? `${item.chartImageUrl.split('?')[0]}?v=${Date.now()}`
+                    : item.chartImageUrl;
+            }
 
-            imgEl.src = freshUrl;
-            linkEl.href = freshUrl;
+            if (!targetSrc) {
+                notifyUser("이 기기에는 저장된 등록일 AI 작도 차트가 없습니다.");
+                return;
+            }
+
+            titleEl.textContent = `📐 ${corpName} 등록일 AI 작도 차트 (${dateStr})`;
+            imgEl.onerror = null;
+            imgEl.src = targetSrc;
+
+            // 새 탭에서 열기 버튼이 Base64 스냅샷에서도 정상 작동하도록 Blob URL 변환
+            if (window.__lastModalBlobUrl) {
+                URL.revokeObjectURL(window.__lastModalBlobUrl);
+                window.__lastModalBlobUrl = null;
+            }
+            if (targetSrc.startsWith('data:')) {
+                const blob = await (await fetch(targetSrc)).blob();
+                const blobUrl = URL.createObjectURL(blob);
+                window.__lastModalBlobUrl = blobUrl;
+                linkEl.href = blobUrl;
+            } else {
+                linkEl.href = targetSrc;
+            }
+
             modal.classList.remove('hidden');
         }
 
-        // 🖼️ 매매일지 차트 확대 모달 닫기 함수
         function closeJournalChartModal() {
             const modal = document.getElementById('journalChartModal');
             if (modal) modal.classList.add('hidden');
