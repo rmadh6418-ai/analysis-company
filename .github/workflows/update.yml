@@ -2,7 +2,7 @@ name: Update Quant Data and Deploy Pages
 
 on:
   schedule:
-    - cron: '10 0-11 * * 1-5'   # 한국시간 평일 09:10 ~ 20:10 매시 10분 실행 (09:00 정각 미체결 방지)
+- cron: '10 0-11 * * 1-5'   # 한국시간 평일 09:10 ~ 20:10 매시 10분 실행 (09:00 정각 미체결 방지)
   workflow_dispatch:
 
 permissions:
@@ -10,54 +10,40 @@ permissions:
   pages: write
   id-token: write
 
-# 자동 스케줄과 수동 실행이 겹쳐 푸시/배포가 충돌하는 현상 방지
-concurrency:
-  group: "pages"
-  cancel-in-progress: false
-
 jobs:
   build:
     runs-on: ubuntu-latest
-    env:
-      TZ: Asia/Seoul   # 서버 기본 시간대를 한국 시간(KST)으로 고정
     steps:
-      - name: 📥 소스코드 가져오기
+- name: 📥 소스코드 가져오기
         uses: actions/checkout@v4
 
-      - name: 🐍 Python 환경 세팅
+- name: 🐍 Python 환경 세팅
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      - name: 📦 필요 라이브러리 및 한글 폰트 설치
+- name: 📦 필요 라이브러리 및 한글 폰트 설치
         run: |
           sudo apt-get update
-          sudo apt-get install -y fonts-nanum fontconfig
-          fc-cache -fv
+          sudo apt-get install -y fonts-nanum
           rm -rf ~/.cache/matplotlib
           python -m pip install --upgrade pip
-          pip install requests beautifulsoup4 pandas matplotlib
+          pip install requests beautifulsoup4 pandas pykrx pandas-ta matplotlib
 
-      - name: 🚀 데이터 수집 봇 실행
+- name: 🚀 데이터 수집 봇 실행
         run: python update_data.py
 
-      - name: 💾 결과 파일(quant_data.json, charts) 커밋 및 푸시
+- name: 💾 결과 파일(quant_data.json, charts) 커밋 및 푸시
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          git add -A quant_data.json charts/
-          if ! git diff --cached --quiet; then
-            git commit -m "Auto-update quant data & charts"
-            git pull --rebase --autostash
-            git push
-          else
-            echo "변경된 데이터가 없어 커밋을 생략합니다."
-          fi
+          git add quant_data.json charts/
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Auto-update quant data & charts" && git push)
 
-      - name: ⚙️ GitHub Pages 설정
+- name: ⚙️ GitHub Pages 설정
         uses: actions/configure-pages@v4
 
-      - name: 📦 정적 파일 빌드(업로드 준비)
+- name: 📦 정적 파일 빌드(업로드 준비)
         uses: actions/upload-pages-artifact@v3
         with:
           path: '.'
@@ -69,6 +55,6 @@ jobs:
     runs-on: ubuntu-latest
     needs: build
     steps:
-      - name: 🚀 GitHub Pages 배포 실행
+- name: 🚀 GitHub Pages 배포 실행
         id: deployment
         uses: actions/deploy-pages@v4
