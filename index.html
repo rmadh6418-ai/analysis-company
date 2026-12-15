@@ -138,6 +138,24 @@
                 </div>
             </div>
         </div>
+
+        <!-- 🖼️ 매매일지 차트 확대 보기 모달창 (추가) -->
+        <div id="journalChartModal" onclick="if(event.target===this) closeJournalChartModal()" class="fixed inset-0 bg-black/70 z-[10002] hidden flex justify-center items-center p-4">
+            <div class="bg-white rounded-2xl w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+                <div class="bg-slate-800 text-white p-4 flex justify-between items-center">
+                    <h3 id="journalChartModalTitle" class="font-extrabold text-base">매매일지 차트</h3>
+                    <div class="flex items-center gap-3">
+                        <a id="journalChartOriginLink" href="#" target="_blank" class="text-xs bg-indigo-600 hover:bg-indigo-500 text-white px-2.5 py-1 rounded font-bold transition">새 탭에서 열기 ↗</a>
+                        <button onclick="closeJournalChartModal()" class="text-slate-300 hover:text-white transition">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>
+                        </button>
+                    </div>
+                </div>
+                <div class="p-4 bg-slate-50 flex-1 overflow-auto flex items-center justify-center">
+                    <img id="journalChartModalImg" src="" alt="매매일지 확대 차트" class="max-w-full max-h-[72vh] object-contain bg-white rounded-lg border border-slate-200 shadow">
+                </div>
+            </div>
+        </div> 
         
         <!-- 🌐 실시간 거시경제 지표 전광판 (하단 고정) -->
         <div class="ticker-wrap">
@@ -1285,62 +1303,150 @@
         }
         // =========================================================================
 
+        let pendingCloudSave = null; // 저장 중 덮어쓰기 방지용 변수
+
+        // 종목코드를 항상 6자리 문자열(예: "005930")로 통일하는 헬퍼 함수
+        function normalizeTicker(t) {
+            return String(t || '').trim().toUpperCase().padStart(6, '0');
+        }
+
         async function loadFromGoogleCloud() {
+            // 직전에 실행된 저장 작업이 끝날 때까지 잠시 대기
+            if (pendingCloudSave) {
+                try { await pendingCloudSave; } catch (e) {}
+            }
+
             if (!GAS_URL) {
                 try {
                     userPortfolio = JSON.parse(localStorage.getItem('userPortfolioList') || '[]');
                     userWatchlist = JSON.parse(localStorage.getItem('userWatchlistList') || '[]');
-                    userTradingJournal = JSON.parse(localStorage.getItem('userTradingJournalList') || '[]'); // 👈 추가됨
+                    userTradingJournal = JSON.parse(localStorage.getItem('userTradingJournalList') || '[]');
                     const savedStandby = localStorage.getItem('portfolioStandbyCash');
-                    if(savedStandby) document.getElementById('portfolioStandbyCash').value = savedStandby;
-                } catch(e) {}
+                    if (savedStandby) document.getElementById('portfolioStandbyCash').value = savedStandby;
+                } catch (e) {}
                 document.getElementById('cloudSyncStatus').innerHTML = "<span class='text-red-600 font-bold'>연동 안됨(로컬모드)</span>";
                 return;
             }
             try {
                 const controller = new AbortController();
                 const timeoutId = setTimeout(() => controller.abort(), 8000);
-                
+
                 const res = await fetch(GAS_URL + "?_=" + Date.now(), { signal: controller.signal });
                 clearTimeout(timeoutId);
-                
-                const data = await res.json();
-                if (data && data.portfolio) { userPortfolio = data.portfolio; }
-                if (data && data.watchlist) { userWatchlist = data.watchlist; }
 
-                // 👇 구글 시트에 매매일지 데이터가 있으면 동기화, 아직 없으면 브라우저 저장분 불러오기
+                const data = await res.json();
+                if (data && Array.isArray(data.portfolio)) {
+                    userPortfolio = data.portfolio.map(p => ({
+                        ticker: normalizeTicker(p.ticker),
+                        corpName: p.corpName,
+                        avgPrice: Number(p.avgPrice) || 0,
+                        investAmount: Number(p.investAmount) || 0
+                    }));
+                    try { localStorage.setItem('userPortfolioList', JSON.stringify(userPortfolio)); } catch (e) {}
+                }
+                if (data && Array.isArray(data.watchlist)) {
+                    userWatchlist = data.watchlist.map(w => ({
+                        ticker: normalizeTicker(w.ticker),
+                        corpName: w.corpName
+                    }));
+                    try { localStorage.setItem('userWatchlistList', JSON.stringify(userWatchlist)); } catch (e) {}
+                }
+
                 if (data && Array.isArray(data.tradingJournal) && data.tradingJournal.length > 0) {
-                    userTradingJournal = data.tradingJournal;
-                    try { localStorage.setItem('userTradingJournalList', JSON.stringify(userTradingJournal)); } catch(e) {}
+                    userTradingJournal = data.tradingJournal.map(j => ({
+                        ...j,
+                        ticker: normalizeTicker(j.ticker)
+                    }));
+                    try { localStorage.setItem('userTradingJournalList', JSON.stringify(userTradingJournal)); } catch (e) {}
                 } else {
-                    try { userTradingJournal = JSON.parse(localStorage.getItem('userTradingJournalList') || '[]'); } catch(e) {}
+                    try { userTradingJournal = JSON.parse(localStorage.getItem('userTradingJournalList') || '[]'); } catch (e) {}
                 }
 
                 if (data && data.standbyCash !== undefined) {
                     document.getElementById('portfolioStandbyCash').value = data.standbyCash;
                     updatePortfolioSummary();
                 }
+                document.getElementById('cloudSyncStatus').innerHTML = `<span class="sync-dot"></span>구글 시트 연동완료`;
             } catch (e) {
                 console.warn("구글 시트 서버 응답 지연 - 로컬 데이터로 대체합니다.");
                 try {
                     userPortfolio = JSON.parse(localStorage.getItem('userPortfolioList') || '[]');
                     userWatchlist = JSON.parse(localStorage.getItem('userWatchlistList') || '[]');
-                    userTradingJournal = JSON.parse(localStorage.getItem('userTradingJournalList') || '[]'); // 👈 추가됨
-                } catch(err) {}
+                    userTradingJournal = JSON.parse(localStorage.getItem('userTradingJournalList') || '[]');
+                } catch (err) {}
                 document.getElementById('cloudSyncStatus').innerHTML = "<span class='text-red-600 font-bold'>서버 지연(로컬)</span>";
             }
         }
 
-        function saveToGoogleCloud() {
+        async function saveToGoogleCloud() {
             if (!GAS_URL) return;
-            const data = { 
-                portfolio: userPortfolio, 
-                standbyCash: document.getElementById('portfolioStandbyCash').value || 0,
-                watchlist: userWatchlist,
-                tradingJournal: userTradingJournal // 📝 구글시트로 전송
+
+            const syncBadge = document.getElementById('cloudSyncStatus');
+            if (syncBadge) {
+                syncBadge.innerHTML = `<span class="sync-dot"></span>구글 시트 저장중...`;
+            }
+
+            // 화면 표시용 임시 속성(_sector, _upwardSignals 등)을 모두 제외하고 순수 데이터만 전송
+            const cleanPortfolio = userPortfolio.map(p => ({
+                ticker: normalizeTicker(p.ticker),
+                corpName: p.corpName,
+                avgPrice: Number(p.avgPrice) || 0,
+                investAmount: Number(p.investAmount) || 0
+            }));
+
+            const cleanWatchlist = userWatchlist.map(w => ({
+                ticker: normalizeTicker(w.ticker),
+                corpName: w.corpName
+            }));
+
+            const cleanJournal = userTradingJournal.map(j => ({
+                id: j.id,
+                date: j.date,
+                ticker: normalizeTicker(j.ticker),
+                corpName: j.corpName,
+                buyPrice: Number(j.buyPrice) || 0,
+                profitPrice1: Number(j.profitPrice1) || 0,
+                profitLabel1: j.profitLabel1 || '',
+                profitPrice2: Number(j.profitPrice2) || 0,
+                profitLabel2: j.profitLabel2 || '',
+                lossPrice: Number(j.lossPrice) || 0,
+                pattern: j.pattern || '패턴 없음',
+                chartImageUrl: j.chartImageUrl || ''
+            }));
+
+            const data = {
+                portfolio: cleanPortfolio,
+                standbyCash: Number(document.getElementById('portfolioStandbyCash').value) || 0,
+                watchlist: cleanWatchlist,
+                tradingJournal: cleanJournal
             };
-            try { fetch(GAS_URL, { method: 'POST', body: JSON.stringify(data), headers: { 'Content-Type': 'text/plain;charset=utf-8' } }); } 
-            catch(e) {}
+
+            const task = (async () => {
+                try {
+                    const res = await fetch(GAS_URL, {
+                        method: 'POST',
+                        body: JSON.stringify(data),
+                        headers: { 'Content-Type': 'text/plain;charset=utf-8' }
+                    });
+                    const resText = await res.text();
+                    if (!res.ok || resText.includes('Exception') || resText.includes('<!DOCTYPE html>')) {
+                        throw new Error('구글 시트 서버 저장 오류');
+                    }
+                    if (syncBadge) {
+                        syncBadge.innerHTML = `<span class="sync-dot"></span>구글 시트 저장완료`;
+                    }
+                } catch (e) {
+                    console.error("구글 시트 저장 실패:", e);
+                    if (syncBadge) {
+                        syncBadge.innerHTML = `<span class="text-red-600 font-bold">⚠️ 시트 저장 실패</span>`;
+                    }
+                    notifyUser("⚠️ 구글 시트 저장에 실패했습니다. 네트워크나 GAS 스크립트를 확인해주세요.");
+                }
+            })();
+
+            pendingCloudSave = task;
+            await task;
+            if (pendingCloudSave === task) pendingCloudSave = null;
         }
 
         // ==============================================================
@@ -1498,7 +1604,13 @@
             const lossPrice = aiParsedStrategy['aiSellLoss1']?.price || calculateChartLossPrice(buyPrice, qData);
 
             const pattern = qData && qData.chartPattern ? qData.chartPattern : "패턴 없음";
-            const chartImageUrl = qData && qData.hasPatternChart ? `./charts/${ticker}.png?v=${Date.now()}` : "";
+            // 패턴 차트가 있으면 AI 패턴 차트를, 일반 종목이면 네이버 일봉 차트를 기본 저장
+            const cpText = qData && qData.chartPattern ? qData.chartPattern : "";
+            const target10 = ["역헤드앤숄더", "컵앤핸들", "상승 삼각수렴", "불 플래그", "하락 쐐기형", "삼중 바닥", "원형 바닥", "불 페넌트", "상승 박스권", "V자형 반등"];
+            const hasPattern = Boolean(qData && (qData.hasPatternChart || target10.some(p => cpText.includes(p))));
+            const chartImageUrl = hasPattern
+                ? `./charts/${ticker}.png`
+                : `https://ssl.pstatic.net/imgfinance/chart/item/candle/day/${ticker}.png`;
 
             const today = new Date();
             const dateStr = `${today.getFullYear()}.${String(today.getMonth()+1).padStart(2, '0')}.${String(today.getDate()).padStart(2, '0')}`;
@@ -1552,11 +1664,13 @@
 
             let html = '';
             userTradingJournal.forEach(item => {
+                const normTicker = normalizeTicker(item.ticker);
+
                 // 포트폴리오와 동일한 함수로 현재가 조회
-                const { priceNum: currentPrice, priceStr: currentPriceStr } = getUnifiedCurrentPrice(item.ticker);
+                const { priceNum: currentPrice, priceStr: currentPriceStr } = getUnifiedCurrentPrice(normTicker);
 
                 // 보유 포트폴리오에 동일 종목이 있으면 평단가(avgPrice)를 기준 매수가로 자동 동기화
-                const portMatch = userPortfolio.find(p => p.ticker === item.ticker);
+                const portMatch = userPortfolio.find(p => normalizeTicker(p.ticker) === normTicker);
                 const baseBuyPrice = (portMatch && Number(portMatch.avgPrice) > 0)
                     ? Number(portMatch.avgPrice)
                     : (Number(item.buyPrice) || 0);
@@ -1577,21 +1691,30 @@
                 const p1Label = item.profitLabel1 ? `<span class="text-[10px] font-normal text-slate-500 ml-1">(${item.profitLabel1})</span>` : '';
                 const p2Label = item.profitLabel2 ? `<span class="text-[10px] font-normal text-slate-500 ml-1">(${item.profitLabel2})</span>` : '';
 
-                let imageHtml = '';
-                if (item.chartImageUrl) {
-                    imageHtml = `
-                    <div class="mt-1.5 relative z-10">
-                        <a href="${item.chartImageUrl}" target="_blank" title="새 탭에서 원본 차트 보기">
-                            <img src="${item.chartImageUrl}" alt="차트" class="h-10 border border-slate-300 rounded shadow-sm hover:scale-[2.5] hover:-translate-y-2 hover:translate-x-4 transition-transform origin-bottom-left cursor-zoom-in bg-white">
-                        </a>
-                    </div>`;
-                }
+                // 차트 이미지 경로 설정 (저장된 차트가 없거나 깨지면 네이버 일봉 차트로 자동 대체)
+                const fallbackChartUrl = `https://ssl.pstatic.net/imgfinance/chart/item/candle/day/${normTicker}.png`;
+                const baseChartUrl = (item.chartImageUrl && item.chartImageUrl.trim())
+                    ? item.chartImageUrl.split('?')[0]
+                    : fallbackChartUrl;
+                const displayUrl = `${baseChartUrl}?v=${Date.now()}`;
+                const safeCorpName = String(item.corpName || '').replace(/'/g, "\\'");
+
+                const imageHtml = `
+                <div class="mt-1.5">
+                    <button type="button" onclick="openJournalChartModal('${safeCorpName}', '${item.date}', '${baseChartUrl}', '${fallbackChartUrl}')" class="group inline-flex items-center gap-1.5 text-left" title="클릭하여 차트 크게 보기">
+                        <img src="${displayUrl}"
+                             onerror="this.onerror=null; this.src='${fallbackChartUrl}?sidcode=' + Date.now();"
+                             alt="${item.corpName} 차트"
+                             class="h-12 w-20 object-cover border border-slate-300 rounded shadow-sm bg-white group-hover:border-indigo-500 transition">
+                        <span class="text-[10px] font-bold text-indigo-600 group-hover:underline whitespace-nowrap">🔍 크게보기</span>
+                    </button>
+                </div>`;
 
                 html += `
                 <tr class="hover:bg-slate-50 transition border-b">
                     <td class="p-2 text-center text-[11px] font-bold text-slate-500 whitespace-nowrap align-middle">${item.date}</td>
                     <td class="p-2 text-left font-bold text-slate-800 whitespace-nowrap align-middle">
-                        <button onclick="selectCompany('${item.corpName}', '${item.ticker}')" class="hover:text-indigo-600 underline underline-offset-2">${item.corpName}</button>
+                        <button onclick="selectCompany('${safeCorpName}', '${normTicker}')" class="hover:text-indigo-600 underline underline-offset-2">${item.corpName}</button>
                     </td>
                     <td class="p-2 text-right whitespace-nowrap align-middle">
                         <div class="font-extrabold text-slate-800 text-sm">${baseBuyPrice.toLocaleString()}원${syncBadge}</div>
@@ -1609,12 +1732,45 @@
                         ${imageHtml}
                     </td>
                     <td class="p-2 text-center whitespace-nowrap align-middle">
-                        <button onclick="deleteTradingJournal('${item.id}', '${item.corpName}')" class="text-[11px] bg-slate-200 text-slate-600 hover:bg-rose-50 hover:text-rose-600 px-2 py-1 rounded transition font-bold border border-slate-300 hover:border-rose-200">매도 / 삭제</button>
+                        <button onclick="deleteTradingJournal('${item.id}', '${safeCorpName}')" class="text-[11px] bg-slate-200 text-slate-600 hover:bg-rose-50 hover:text-rose-600 px-2 py-1 rounded transition font-bold border border-slate-300 hover:border-rose-200">매도 / 삭제</button>
                     </td>
                 </tr>
                 `;
             });
             tbody.innerHTML = html;
+        }
+
+        // 🖼️ 매매일지 차트 확대 모달 열기 함수
+        function openJournalChartModal(corpName, dateStr, chartUrl, fallbackUrl) {
+            const modal = document.getElementById('journalChartModal');
+            if (!modal) {
+                notifyUser("차트 확대 모달(수정 4번 HTML)이 추가되지 않았습니다.");
+                return;
+            }
+            const titleEl = document.getElementById('journalChartModalTitle');
+            const imgEl = document.getElementById('journalChartModalImg');
+            const linkEl = document.getElementById('journalChartOriginLink');
+
+            titleEl.textContent = `📈 ${corpName} 매매일지 차트 (${dateStr})`;
+            const freshUrl = `${chartUrl}?v=${Date.now()}`;
+
+            // 패턴 차트 파일이 없으면 네이버 일봉 차트로 자동 전환
+            imgEl.onerror = function() {
+                this.onerror = null;
+                const fbFresh = `${fallbackUrl}?sidcode=${Date.now()}`;
+                this.src = fbFresh;
+                linkEl.href = fbFresh;
+            };
+
+            imgEl.src = freshUrl;
+            linkEl.href = freshUrl;
+            modal.classList.remove('hidden');
+        }
+
+        // 🖼️ 매매일지 차트 확대 모달 닫기 함수
+        function closeJournalChartModal() {
+            const modal = document.getElementById('journalChartModal');
+            if (modal) modal.classList.add('hidden');
         }
         
         window.onload = async () => {
@@ -1866,22 +2022,34 @@
 
         function addPortfolioItem() {
             const inputVal = document.getElementById('portSearchInput').value.trim();
-            const avgPrice = parseInt(document.getElementById('portAvgPriceInput').value);
-            const investAmount = parseInt(document.getElementById('portInvestAmountInput').value);
-            let ticker = selectedPortCode; let corpName = "";
+            const avgPrice = parseInt(document.getElementById('portAvgPriceInput').value, 10);
+            const investAmount = parseInt(document.getElementById('portInvestAmountInput').value, 10);
+            let ticker = selectedPortCode ? normalizeTicker(selectedPortCode) : '';
+            let corpName = "";
 
             if (!ticker) {
-                const match = inputVal.match(/\d{6}/);
-                if (match) ticker = match[0];
+                // 1) "종목명 (005930)" 또는 "종목명 (0220W0)" 괄호 안 코드 추출
+                const parenMatch = inputVal.match(/\(([0-9A-Za-z]{6})\)/);
+                if (parenMatch) ticker = parenMatch[1].toUpperCase();
+                // 2) 종목명 정확 일치
                 else if (ALL_COMPANIES[inputVal]) ticker = ALL_COMPANIES[inputVal];
+                // 3) 6자리 숫자 코드 직접 입력
+                else {
+                    const numMatch = inputVal.match(/\d{6}/);
+                    if (numMatch) ticker = numMatch[0];
+                    else if (/^(?=.*\d)[0-9A-Za-z]{6}$/.test(inputVal)) ticker = inputVal.toUpperCase();
+                }
             }
-            corpName = CODE_TO_NAME[ticker] || inputVal;
+            corpName = CODE_TO_NAME[ticker] || inputVal.replace(/\s*\([^)]*\)/g, '').trim();
 
-            if (!ticker || !/^\d{6}$/.test(ticker)) { notifyUser('목록에서 유효한 종목명을 선택해주세요.'); return; }
+            if (!ticker || !/^(?=.*\d)[0-9A-Z]{6}$/.test(ticker)) {
+                notifyUser('목록에서 유효한 종목명을 선택해주세요.');
+                return;
+            }
             if (isNaN(avgPrice) || avgPrice <= 0) { notifyUser('올바른 매수 평단가를 입력해주세요.'); return; }
             if (isNaN(investAmount) || investAmount <= 0) { notifyUser('올바른 총 매수금액을 입력해주세요.'); return; }
 
-            const existingIndex = userPortfolio.findIndex(p => p.ticker === ticker);
+            const existingIndex = userPortfolio.findIndex(p => normalizeTicker(p.ticker) === ticker);
             if (existingIndex >= 0) {
                 userPortfolio[existingIndex] = { ticker, corpName, avgPrice, investAmount };
                 notifyUser(`[${corpName}] 보유 정보를 최신 값으로 업데이트했습니다.`);
@@ -1893,31 +2061,37 @@
             // 동일 종목이 매매일지에 있으면 평단가 동기화
             let journalUpdated = false;
             userTradingJournal.forEach(j => {
-                if (j.ticker === ticker && Number(j.buyPrice) !== avgPrice) {
+                if (normalizeTicker(j.ticker) === ticker && Number(j.buyPrice) !== avgPrice) {
                     j.buyPrice = avgPrice;
                     journalUpdated = true;
                 }
             });
             if (journalUpdated) {
-                try { localStorage.setItem('userTradingJournalList', JSON.stringify(userTradingJournal)); } catch(e) {}
+                try { localStorage.setItem('userTradingJournalList', JSON.stringify(userTradingJournal)); } catch (e) {}
             }
 
-            savePortfolioToLocal(); renderPortfolioTable();
-            document.getElementById('portSearchInput').value = ''; document.getElementById('portAvgPriceInput').value = ''; document.getElementById('portInvestAmountInput').value = '';
+            savePortfolioToLocal();
+            renderPortfolioTable();
+            document.getElementById('portSearchInput').value = '';
+            document.getElementById('portAvgPriceInput').value = '';
+            document.getElementById('portInvestAmountInput').value = '';
             selectedPortCode = '';
         }
 
         function removePortfolioItem(ticker) {
-            userPortfolio = userPortfolio.filter(p => p.ticker !== ticker);
-            savePortfolioToLocal(); renderPortfolioTable();
+            const norm = normalizeTicker(ticker);
+            userPortfolio = userPortfolio.filter(p => normalizeTicker(p.ticker) !== norm);
+            savePortfolioToLocal();
+            renderPortfolioTable();
         }
 
         function editPortfolioItem(ticker) {
-            const index = userPortfolio.findIndex(p => p.ticker === ticker);
+            const norm = normalizeTicker(ticker);
+            const index = userPortfolio.findIndex(p => normalizeTicker(p.ticker) === norm);
             if (index === -1) return;
             const item = userPortfolio[index];
-            document.getElementById('portSearchInput').value = `${item.corpName} (${item.ticker})`;
-            selectedPortCode = item.ticker;
+            document.getElementById('portSearchInput').value = `${item.corpName} (${norm})`;
+            selectedPortCode = norm;
             document.getElementById('portAvgPriceInput').value = item.avgPrice;
             document.getElementById('portInvestAmountInput').value = item.investAmount;
             document.getElementById('portAvgPriceInput').focus();
@@ -1925,7 +2099,13 @@
         }
 
         function savePortfolioToLocal() {
-            try { localStorage.setItem('userPortfolioList', JSON.stringify(userPortfolio)); } catch(e) {}
+            const cleanPortfolio = userPortfolio.map(p => ({
+                ticker: normalizeTicker(p.ticker),
+                corpName: p.corpName,
+                avgPrice: Number(p.avgPrice) || 0,
+                investAmount: Number(p.investAmount) || 0
+            }));
+            try { localStorage.setItem('userPortfolioList', JSON.stringify(cleanPortfolio)); } catch (e) {}
             saveToGoogleCloud();
         }
 
@@ -2241,7 +2421,7 @@
             }
 
             // 🌟 2. 선택된 섹터 및 종목명 검색 필터링
-            let filteredWatchlist = [...userWatchlist]; 
+            let filteredWatchlist = userWatchlist.map(item => ({ ...item })); 
             if (currentWatchSectorFilter !== '전체') {
                 filteredWatchlist = filteredWatchlist.filter(item => getSectorByTicker(item.ticker) === currentWatchSectorFilter);
             }
