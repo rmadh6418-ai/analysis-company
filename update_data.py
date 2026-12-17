@@ -27,6 +27,8 @@ elif platform.system() == 'Darwin': # Mac
 else: # Linux (GitHub Actions 환경)
     mpl.rcParams['font.family'] = 'NanumGothic'
 mpl.rcParams['axes.unicode_minus'] = False
+import threading
+CHART_LOCK = threading.Lock()
 
 # ================= KOSPI 200 전체 종목 분류 ================= #
 KOSPI200_SECTORS = {
@@ -219,6 +221,7 @@ def fetch_daily_chart_data(session, ticker, basic_data=None):
     dates는 YYYYMMDD이며 모든 배열은 오래된 날짜부터 최신 날짜 순서다.
     """
     today = _kst_now().strftime("%Y%m%d")
+    tomorrow = (_kst_now() + timedelta(days=1)).strftime("%Y%m%d")
     start_date = (_kst_now() - timedelta(days=300)).strftime("%Y%m%d")
     by_date = {}
     source = ""
@@ -227,7 +230,7 @@ def fetch_daily_chart_data(session, ticker, basic_data=None):
     try:
         url = (
             f"https://api.stock.naver.com/chart/domestic/item/{ticker}"
-            f"?periodType=dayCandle&startDateTime={start_date}&endDateTime={today}"
+            f"?periodType=dayCandle&startDateTime={start_date}&endDateTime={tomorrow}"
         )
         response = session.get(url, timeout=10)
         response.raise_for_status()
@@ -307,43 +310,70 @@ def fetch_daily_chart_data(session, ticker, basic_data=None):
         except Exception as exc:
             print(f"[{ticker}] fchart 보완 실패: {exc}")
 
-    # 4) 장중 및 장마감 후 실시간 시세로 당일 봉 최종 보정 (UTF-8 / EUC-KR 인코딩 완벽 대응)
+    # 4) 장중 및 장마감 후 실시간 시세로 당일 봉 최종 보정 (신형 UTF-8 API 우선 + 구형 백업)
+    realtime_applied = False
+    basic_trade_date = _normalize_yyyymmdd((basic_data or {}).get("localTradedAt"))
+
+    # 4-1) 네이버 신형 실시간 API (UTF-8 JSON, 거래일시 직접 포함)
     try:
-        basic_trade_date = _normalize_yyyymmdd((basic_data or {}).get("localTradedAt"))
-        realtime_url = (
-            "https://polling.finance.naver.com/api/realtime"
-            f"?query=SERVICE_ITEM:{ticker}"
-        )
-        rt_res = session.get(realtime_url, timeout=5)
-        rt_res.raise_for_status()
+        new_rt_url = f"https://polling.finance.naver.com/api/realtime/domestic/stock/{ticker}"
+        new_rt_res = session.get(new_rt_url, timeout=5)
+        new_rt_res.raise_for_status()
+        new_rt_json = new_rt_res.json()
+        datas = new_rt_json.get("datas", [])
+        rt_data = datas[0] if datas else {}
 
-        # 네이버 polling API는 한글 종목명을 EUC-KR(CP949)로 내려보내므로 안전하게 디코딩
-        try:
-            rt_text = rt_res.content.decode("utf-8")
-        except UnicodeDecodeError:
-            rt_text = rt_res.content.decode("cp949", errors="ignore")
-        rt_json = json.loads(rt_text)
-
-        areas = rt_json.get("result", {}).get("areas", [])
-        rt_data = areas[0].get("datas", [])[0] if areas and areas[0].get("datas") else {}
-        market_status = str(rt_data.get("ms", rt_data.get("marketStatus", ""))).upper()
-
-        # 장중(OPEN)이거나, 네이버 기본 API의 최근 거래일이 오늘(평일 장마감 포함)일 때만 반영
-        is_trading_today = (market_status == "OPEN") or (basic_trade_date == today)
+        rt_trade_date = _normalize_yyyymmdd(rt_data.get("localTradedAt"))
+        market_status = str(rt_data.get("marketStatus", "")).upper()
+        is_trading_today = (market_status == "OPEN") or (rt_trade_date == today) or (basic_trade_date == today)
 
         if is_trading_today:
-            rt_close = _to_float(rt_data.get("nv", rt_data.get("closePrice")))
-            rt_open = _to_float(rt_data.get("ov", rt_data.get("openPrice")))
-            rt_high = _to_float(rt_data.get("hv", rt_data.get("highPrice")))
-            rt_low = _to_float(rt_data.get("lv", rt_data.get("lowPrice")))
-            rt_volume = _to_float(rt_data.get("aq", rt_data.get("accumulatedTradingVolume")), 0)
+            rt_close = _to_float(rt_data.get("closePrice"))
+            rt_open = _to_float(rt_data.get("openPrice"))
+            rt_high = _to_float(rt_data.get("highPrice"))
+            rt_low = _to_float(rt_data.get("lowPrice"))
+            rt_volume = _to_float(rt_data.get("accumulatedTradingVolume"), 0)
 
-            # 시가/고가/저가/현재가가 모두 0보다 클 때만 당일 봉으로 반영 (장 시작 전 0원 방어)
             if all(val is not None and val > 0 for val in (rt_open, rt_high, rt_low, rt_close)):
                 by_date[today] = (today, rt_open, rt_high, rt_low, rt_close, rt_volume or 0)
-                source += "+REALTIME" if source else "REALTIME"
+                source += "+REALTIME_V2" if source else "REALTIME_V2"
+                realtime_applied = True
     except Exception as exc:
-        print(f"[{ticker}] 실시간 일봉 보정 생략: {exc}")
+        print(f"[{ticker}] 신형 실시간 일봉 보정 생략: {exc}")
+
+    # 4-2) 구형 polling API 백업 (4-1 실패 시에만 실행)
+    if not realtime_applied:
+        try:
+            realtime_url = (
+                "https://polling.finance.naver.com/api/realtime"
+                f"?query=SERVICE_ITEM:{ticker}"
+            )
+            rt_res = session.get(realtime_url, timeout=5)
+            rt_res.raise_for_status()
+
+            try:
+                rt_text = rt_res.content.decode("utf-8")
+            except UnicodeDecodeError:
+                rt_text = rt_res.content.decode("cp949", errors="ignore")
+            rt_json = json.loads(rt_text)
+
+            areas = rt_json.get("result", {}).get("areas", [])
+            rt_data = areas[0].get("datas", [])[0] if areas and areas[0].get("datas") else {}
+            market_status = str(rt_data.get("ms", rt_data.get("marketStatus", ""))).upper()
+            is_trading_today = (market_status == "OPEN") or (basic_trade_date == today)
+
+            if is_trading_today:
+                rt_close = _to_float(rt_data.get("nv", rt_data.get("closePrice")))
+                rt_open = _to_float(rt_data.get("ov", rt_data.get("openPrice")))
+                rt_high = _to_float(rt_data.get("hv", rt_data.get("highPrice")))
+                rt_low = _to_float(rt_data.get("lv", rt_data.get("lowPrice")))
+                rt_volume = _to_float(rt_data.get("aq", rt_data.get("accumulatedTradingVolume")), 0)
+
+                if all(val is not None and val > 0 for val in (rt_open, rt_high, rt_low, rt_close)):
+                    by_date[today] = (today, rt_open, rt_high, rt_low, rt_close, rt_volume or 0)
+                    source += "+REALTIME" if source else "REALTIME"
+        except Exception as exc:
+            print(f"[{ticker}] 실시간 일봉 보정 생략: {exc}")
 
     if not by_date:
         raise RuntimeError(f"{ticker}: 네이버 일봉 데이터를 가져오지 못했습니다.")
@@ -836,7 +866,8 @@ def fetch_stock_data(name, ticker):
                             # 🌟 [복구 핵심] 패턴 차트 이미지 생성 함수 재호출!
                             confirmed_list = [p for p, st in candidates if st == overall_state]
                             primary_p = confirmed_list[0] if confirmed_list else candidates[0][0]
-                            generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, primary_p, overall_state, dates=dates)
+                            with CHART_LOCK:
+                                generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, primary_p, overall_state, dates=dates)
                         else:
                             # 10대 패턴이 없어도 기본 캔들 패턴은 UI로 전송
                             stock_info["chartPattern"] = final_pattern.strip() if final_pattern.strip() else "특이 캔들 없음"
@@ -1119,6 +1150,23 @@ if __name__ == "__main__":
 
     with open("quant_data.json", "w", encoding="utf-8") as f:
         json.dump(quant_data, f, ensure_ascii=False, indent=2)
+        # 🌟 오늘 패턴에 해당하지 않는 옛날 차트 이미지 자동 삭제
+    os.makedirs("charts", exist_ok=True)
+    active_chart_files = {
+        f"{t}.png" for t, item in quant_data.items() if item.get("hasPatternChart")
+    }
+    removed_count = 0
+    for fname in os.listdir("charts"):
+        if fname.endswith(".png") and fname not in active_chart_files:
+            try:
+                os.remove(os.path.join("charts", fname))
+                removed_count += 1
+            except OSError:
+                pass
+    today_chart_count = sum(
+        1 for item in quant_data.values() if item.get("hasPatternChart") and item.get("chartToday")
+    )
+    print(f"🖼️ AI 작도 차트 정리 완료: 오늘 유효 차트 {len(active_chart_files)}개 (당일봉 반영 {today_chart_count}개) / 지난 차트 {removed_count}개 삭제")
 
     # 유동비율 수집 현황 별도 저장(실제 수집/미수집 종목 확인용)
     float_rows = []
