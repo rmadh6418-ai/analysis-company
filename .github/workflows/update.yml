@@ -2,7 +2,7 @@ name: Update Quant Data and Deploy Pages
 
 on:
   schedule:
-    - cron: '10 0-11 * * 1-5'   # 한국시간 평일 09:10 ~ 20:10 매시 10분 실행 (09:00 정각 미체결 방지)
+    - cron: '23 0-11 * * 1-5'   # 한국시간 평일 09:23 ~ 20:23 매시 23분 실행 (혼잡 시간 회피)
   workflow_dispatch:
 
 permissions:
@@ -37,7 +37,8 @@ jobs:
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          git add quant_data.json charts/
+          git add quant_data.json
+          git add -A charts/
           git diff --quiet && git diff --staged --quiet || (git commit -m "Auto-update quant data & charts" && git push)
 
       - name: ⚙️ GitHub Pages 설정
