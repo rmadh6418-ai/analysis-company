@@ -397,7 +397,7 @@ def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, p
     c_arr, o_arr, h_arr, l_arr = closes[-n:], opens[-n:], highs[-n:], lows[-n:]
     offset = len(closes) - n
 
-    fig = Figure(figsize=(10, 5), dpi=130)
+    fig = Figure(figsize=(10, 5.2), dpi=150)
     canvas = FigureCanvasAgg(fig)
     ax = fig.add_subplot(111)
     
@@ -514,7 +514,10 @@ def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, p
     ax.scatter([n-1], [c_arr[-1]], color=dot_color, s=75, zorder=7)
 
     ax.grid(True, linestyle=':', alpha=0.45, color='#cbd5e1')
-    ax.set_xlim(-1, n + 2)
+    # 우측에 익절·매수·손절 글자 박스가 들어갈 전용 여백 확보 (가격 눈금과 겹침 방지)
+    right_pad = max(6, int(n * 0.36))
+    ax.set_xlim(-1, n + right_pad)
+
     # 최신 60개 봉의 날짜를 x축에 표시해 작도 기준일이 하루 밀리는지 확인 가능하게 한다.
     if dates and len(dates) >= n:
         date_slice = dates[-n:]
@@ -522,7 +525,7 @@ def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, p
         ax.set_xticks(tick_positions)
         ax.set_xticklabels([f"{date_slice[i][4:6]}/{date_slice[i][6:8]}" for i in tick_positions], rotation=0)
     ax.yaxis.tick_right()
-    ax.tick_params(axis='both', labelsize=9.5, colors='#334155')
+    ax.tick_params(axis='both', labelsize=11, colors='#1e293b')
     ax.spines['top'].set_visible(False)
     ax.spines['left'].set_visible(False)
 
@@ -535,53 +538,90 @@ def generate_pattern_chart(ticker, closes, opens, highs, lows, peaks, troughs, p
         badge_fg, badge_bg, badge_ec = '#b45309', '#fef3c7', '#fcd34d'
     latest_date_label = dates[-1] if dates else "날짜 미확인"
     ax.text(0.02, 0.93, f"[{ticker}] {chart_title} ({state_en}) | 기준일 {latest_date_label}", transform=ax.transAxes,
-            fontsize=11, fontweight='bold', color=badge_fg,
-            bbox=dict(boxstyle='round,pad=0.3', facecolor=badge_bg, edgecolor=badge_ec))
-            
+            fontsize=12.5, fontweight='bold', color=badge_fg,
+            bbox=dict(boxstyle='round,pad=0.35', facecolor=badge_bg, edgecolor=badge_ec))
+
     # =========================================================================
-    # 🌟 [초반 탑승(선취매) 버전] 공격적 타점 및 타이트한 손절 로직
+    # 🌟 [초반 탑승(선취매) 버전] 공격적 타점 및 타이트한 손절 로직 (글자 확대 + 겹침 방지)
     # =========================================================================
     try:
         current_p = c_arr[-1]
         recent_high = max(h_arr[-20:])
-        ma5_p = sum(c_arr[-5:]) / 5 if len(c_arr) >= 5 else current_p  # 5일선 계산 추가!
-        ma20_p = ma20_list[-1] if 'ma20_list' in locals() else current_p
-        ma60_p = ma60_list[-1] if 'ma60_list' in locals() else current_p
+        ma5_p = sum(c_arr[-5:]) / 5 if len(c_arr) >= 5 else current_p
+        ma20_p = ma20_list[-1] if ('ma20_list' in locals() and ma20_list[-1] is not None) else current_p
+        ma60_p = ma60_list[-1] if ('ma60_list' in locals() and ma60_list[-1] is not None) else current_p
 
-        # 1. 매수 타점 (초반 탑승): 20일선까지 깊게 안 기다리고 5일선(단기 생명선) 부근에서 바로 낚아챔
+        # 1. 매수 타점 (초반 탑승)
         if current_p > ma5_p:
-            buy_price = ma5_p * 0.995  # 주가가 5일선 위면, 5일선 터치 부근에서 공격적 매수
+            buy_price = ma5_p * 0.995
         else:
-            buy_price = max(ma20_p, min(l_arr[-3:]))  # 5일선 아래면 20일선이나 최근 3일 저점 활용
-            
+            buy_price = max(ma20_p, min(l_arr[-3:]))
+
         # 2. 익절 타점 (2분할 유지)
-        profit_1 = recent_high  
-        if recent_high < current_p * 1.05:  
-            profit_2 = current_p * 1.15  
+        profit_1 = recent_high
+        if recent_high < current_p * 1.05:
+            profit_2 = current_p * 1.15
         else:
             profit_2 = recent_high * 1.10
-            
-        # 3. 손절 타점 (매우 중요): 초반(높은 가격)에 들어가는 만큼 손절은 '매수가 -4%' 또는 '20일선'으로 매우 타이트하게 끊어냄
+
+        # 3. 손절 타점
         loss_price = max(buy_price * 0.96, ma20_p * 0.98)
         if loss_price >= buy_price:
             loss_price = buy_price * 0.96
 
-        # 가로선 긋기 (점선)
-        ax.axhline(y=profit_2, color='#ec4899', linestyle='--', linewidth=1.5, alpha=0.8) # 핑크(2차 익절)
-        ax.axhline(y=profit_1, color='#d946ef', linestyle='--', linewidth=1.5, alpha=0.8) # 보라(1차 익절)
-        ax.axhline(y=buy_price, color='#f97316', linestyle='--', linewidth=1.5, alpha=0.8)   # 주황(초반 매수)
-        ax.axhline(y=loss_price, color='#3b82f6', linestyle=':', linewidth=1.5, alpha=0.8)    # 파랑(손절)
+        # 4개 타점 정보 묶기
+        targets = [
+            {"y": profit_2,  "label": f"2차익절 {int(profit_2):,}원",     "color": "#db2777", "ls": "--"},
+            {"y": profit_1,  "label": f"1차익절 {int(profit_1):,}원",     "color": "#9333ea", "ls": "--"},
+            {"y": buy_price, "label": f"매수(초반) {int(buy_price):,}원", "color": "#ea580c", "ls": "--"},
+            {"y": loss_price,"label": f"손절 {int(loss_price):,}원",      "color": "#2563eb", "ls": ":"},
+        ]
+        # 낮은 가격부터 정렬해서 박스 겹침 자동 방지
+        targets.sort(key=lambda item: item["y"])
 
-        # 우측 끝에 텍스트 가격 표시
-        ax.text(n, profit_2, f' 2차익절 {int(profit_2):,}원', color='#ec4899', fontsize=9, va='center', fontweight='bold')
-        ax.text(n, profit_1, f' 1차익절 {int(profit_1):,}원', color='#d946ef', fontsize=9, va='center', fontweight='bold')
-        ax.text(n, buy_price, f' 매수(초반) {int(buy_price):,}원', color='#f97316', fontsize=9, va='center', fontweight='bold')
-        ax.text(n, loss_price, f' 손절 {int(loss_price):,}원', color='#3b82f6', fontsize=9, va='center', fontweight='bold')
+        all_low = min(min(l_arr), targets[0]["y"])
+        all_high = max(max(h_arr), targets[-1]["y"])
+        y_span = max(all_high - all_low, 1)
+        min_gap = y_span * 0.11  # 라벨 박스 간 최소 세로 간격
+
+        placed_ys = []
+        for item in targets:
+            ty = item["y"]
+            if placed_ys and (ty - placed_ys[-1]) < min_gap:
+                ty = placed_ys[-1] + min_gap
+            placed_ys.append(ty)
+
+        # 위·아래 여백 확보 (박스 잘림 방지)
+        ax.set_ylim(
+            min(all_low, placed_ys[0]) - y_span * 0.08,
+            max(all_high, placed_ys[-1]) + y_span * 0.13
+        )
+
+        # 가로 점선 + 큼직한 가격 박스 출력
+        for item, text_y in zip(targets, placed_ys):
+            real_y = item["y"]
+            col = item["color"]
+            # 점선은 마지막 캔들 끝까지만 깔끔하게 긋기
+            ax.plot([-1, n - 0.3], [real_y, real_y], color=col, linestyle=item["ls"], linewidth=1.6, alpha=0.85, zorder=5)
+            # 우측 전용 여백에 큼직한 가격 배지 표시 (점선과 연결선 포함)
+            ax.annotate(
+                item["label"],
+                xy=(n - 0.3, real_y),
+                xytext=(n + 1.2, text_y),
+                color=col,
+                fontsize=12,        # 👈 글자 크기 조절 위치 (더 키우고 싶으면 13~14로 변경)
+                fontweight='bold',
+                va='center',
+                ha='left',
+                bbox=dict(boxstyle='round,pad=0.3', facecolor='#ffffff', edgecolor=col, linewidth=1.3, alpha=0.95),
+                arrowprops=dict(arrowstyle='-', color=col, lw=1.1, alpha=0.85),
+                zorder=8
+            )
     except Exception as e:
         print(f"[{ticker}] 타점 작도 중 오류: {e}")
     # =========================================================================
 
-    ax.legend(loc='lower left', fontsize=8.5, framealpha=0.9)
+    ax.legend(loc='lower left', fontsize=10, framealpha=0.9)
 
     fig.tight_layout()
     canvas.print_png(save_path)
