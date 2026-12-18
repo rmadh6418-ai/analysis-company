@@ -140,10 +140,10 @@
         </div>
 
         <!-- 🖼️ 매매일지 차트 확대 보기 모달창 (추가) -->
-        <div id="journalChartModal" onclick="if(event.target===this) closeJournalChartModal()" class="fixed inset-0 bg-black/70 z-[10002] hidden flex justify-center items-center p-4">
-            <div class="bg-white rounded-2xl w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+        <div id="journalChartModal" onclick="if(event.target===this) closeJournalChartModal()" class="fixed inset-0 bg-black/75 z-[10002] hidden flex justify-center items-center p-3">
+            <div class="bg-white rounded-2xl w-full max-w-6xl max-h-[94vh] flex flex-col shadow-2xl overflow-hidden">
                 <div class="bg-slate-800 text-white p-4 flex justify-between items-center">
-                    <h3 id="journalChartModalTitle" class="font-extrabold text-base">매매일지 차트</h3>
+                    <h3 id="journalChartModalTitle" class="font-extrabold text-base">차트 확대 보기</h3>
                     <div class="flex items-center gap-3">
                         <a id="journalChartOriginLink" href="#" target="_blank" class="text-xs bg-indigo-600 hover:bg-indigo-500 text-white px-2.5 py-1 rounded font-bold transition">새 탭에서 열기 ↗</a>
                         <button onclick="closeJournalChartModal()" class="text-slate-300 hover:text-white transition">
@@ -151,11 +151,11 @@
                         </button>
                     </div>
                 </div>
-                <div class="p-4 bg-slate-50 flex-1 overflow-auto flex items-center justify-center">
-                    <img id="journalChartModalImg" src="" alt="매매일지 확대 차트" class="max-w-full max-h-[72vh] object-contain bg-white rounded-lg border border-slate-200 shadow">
+                <div class="p-3 bg-slate-50 flex-1 overflow-auto flex items-center justify-center">
+                    <img id="journalChartModalImg" src="" alt="확대 차트" class="w-full max-h-[82vh] object-contain bg-white rounded-lg border border-slate-200 shadow">
                 </div>
             </div>
-        </div> 
+        </div>
         
         <!-- 🌐 실시간 거시경제 지표 전광판 (하단 고정) -->
         <div class="ticker-wrap">
@@ -534,7 +534,7 @@
                 <div class="flex justify-between items-center mb-3 mt-2">
                     <h2 class="text-lg font-bold text-slate-800 border-l-4 border-emerald-600 pl-3">📈 실시간 캔들 차트 (이평선·RSI·MACD 적용)</h2>
                 </div>
-                <div class="bg-white p-3 rounded-xl shadow-sm border border-slate-200 h-[500px]" id="tv_container">
+                <div class="bg-white p-3 rounded-xl shadow-sm border border-slate-200 h-[620px] md:h-[720px]" id="tv_container">
                     <div id="tradingview_chart" style="height: 100%; width: 100%;"></div>
                 </div>
             </div>
@@ -3374,15 +3374,17 @@
                                 <button onclick="switchChartView('${cleanTicker}', 'day')" class="text-[11px] font-bold bg-white border border-slate-300 hover:bg-blue-50 text-slate-700 px-2.5 py-1 rounded">일봉</button>
                                 <button onclick="switchChartView('${cleanTicker}', 'week')" class="text-[11px] font-bold bg-white border border-slate-300 hover:bg-emerald-50 text-slate-700 px-2.5 py-1 rounded">주봉</button>
                                 <button onclick="switchChartView('${cleanTicker}', 'month')" class="text-[11px] font-bold bg-white border border-slate-300 hover:bg-purple-50 text-slate-700 px-2.5 py-1 rounded">월봉</button>
+                                <button onclick="openCurrentChartModal()" class="text-[11px] font-extrabold bg-indigo-600 text-white hover:bg-indigo-700 px-2.5 py-1 rounded shadow-sm transition">🔍 크게보기</button>
                             </div>
                         </div>
 
                         <!-- 🌟 오늘 장중 실시간 캔들 보완 바 -->
                         <div id="todayLiveCandleBar" class="hidden w-full mb-1.5 px-3 py-1.5 bg-white border border-rose-200 rounded-lg shadow-sm flex flex-wrap items-center justify-between gap-2 text-xs"></div>
                         <div class="flex-1 w-full flex items-center justify-center overflow-hidden relative">
-                            <img id="naver_img" src="https://ssl.pstatic.net/imgfinance/chart/item/candle/day/${cleanTicker}.png?sidcode=${timestamp}" 
+                            <img id="naver_img" onclick="openCurrentChartModal()" title="클릭하면 차트를 크게 확대해서 볼 수 있습니다"
+                                 src="https://ssl.pstatic.net/imgfinance/chart/item/candle/day/${cleanTicker}.png?sidcode=${timestamp}" 
                                  onerror="this.onerror=null; this.src='https://ssl.pstatic.net/imgfinance/chart/item/candle/day/${cleanTicker}.png?sidcode=' + Date.now();"
-                                 alt="대시보드 요약 차트" class="w-full h-full object-contain bg-white rounded">
+                                 alt="대시보드 요약 차트" class="w-full h-full object-contain bg-white rounded cursor-zoom-in">
                         </div>
                     </div>
                 </div>
@@ -3411,6 +3413,28 @@
             }
         }
 
+        // 🔍 메인 차트(AI 자동 작도 포함) 크게 확대해서 보기
+        function openCurrentChartModal() {
+            const imgEl = document.getElementById('naver_img');
+            const modal = document.getElementById('journalChartModal');
+            if (!imgEl || !imgEl.src || !modal) return;
+
+            const titleEl = document.getElementById('journalChartModalTitle');
+            const modalImgEl = document.getElementById('journalChartModalImg');
+            const linkEl = document.getElementById('journalChartOriginLink');
+            const labelEl = document.getElementById('chartStatusLabel');
+
+            const corpName = (lastFetchedData && lastFetchedData.corpName) ? lastFetchedData.corpName : '종목';
+            const chartModeText = labelEl ? labelEl.textContent.trim() : '차트 확대 보기';
+
+            titleEl.textContent = `${corpName} - ${chartModeText}`;
+            modalImgEl.onerror = null;
+            modalImgEl.src = imgEl.src;
+            if (linkEl) linkEl.href = imgEl.src;
+
+            modal.classList.remove('hidden');
+        }
+        
         // 🌟 AI 패턴선 보기 시 오늘(당일) 실시간 캔들 요약 바 자동 렌더링
         async function renderTodayLiveCandleBar(ticker) {
             const liveBar = document.getElementById('todayLiveCandleBar');
