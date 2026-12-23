@@ -682,28 +682,6 @@
                             <p class="text-xs text-slate-500">우측 상단에 Gemini API Key를 입력하면 초보자 맞춤 기업 분석 브리핑이 자동으로 생성됩니다.</p>
                         </div>
                     </div>
-
-                    <!-- 4) 초보자 매수 전 3단계 자가 점검 체크리스트 -->
-                    <div class="bg-slate-50 rounded-xl border border-slate-200 p-4">
-                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2.5">
-                            <h3 class="text-xs font-extrabold text-slate-800">✅ 초보자 매수 전 필수 3단계 체크리스트</h3>
-                            <span id="beginnerCheckStatus" class="text-[11px] font-bold text-slate-500">0 / 3 확인 완료</span>
-                        </div>
-                        <div class="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
-                            <label class="flex items-start gap-2 bg-white p-2.5 rounded-lg border border-slate-200 cursor-pointer hover:border-indigo-300 transition">
-                                <input type="checkbox" onchange="updateBeginnerChecklistStatus()" class="beginner-check-item mt-0.5 rounded text-indigo-600">
-                                <span class="text-slate-700 font-medium leading-snug">이 회사가 <b>무엇을 팔아 돈을 버는지</b> 한 줄로 설명할 수 있어요.</span>
-                            </label>
-                            <label class="flex items-start gap-2 bg-white p-2.5 rounded-lg border border-slate-200 cursor-pointer hover:border-indigo-300 transition">
-                                <input type="checkbox" onchange="updateBeginnerChecklistStatus()" class="beginner-check-item mt-0.5 rounded text-indigo-600">
-                                <span class="text-slate-700 font-medium leading-snug">한 번에 몰빵하지 않고 <b>여유자금으로 분할 매수</b>할 계획이에요.</span>
-                            </label>
-                            <label class="flex items-start gap-2 bg-white p-2.5 rounded-lg border border-slate-200 cursor-pointer hover:border-indigo-300 transition">
-                                <input type="checkbox" onchange="updateBeginnerChecklistStatus()" class="beginner-check-item mt-0.5 rounded text-indigo-600">
-                                <span class="text-slate-700 font-medium leading-snug">아래 <b>단기/장기 목표가와 손절 기준</b>을 미리 확인했어요.</span>
-                            </label>
-                        </div>
-                    </div>
                 </div>
             </div>
             
@@ -4671,20 +4649,6 @@ PRED_D5: [예상종가]원
             return { actuals, estimates, all };
         }
 
-        function updateBeginnerChecklistStatus() {
-            const items = document.querySelectorAll('.beginner-check-item');
-            const checkedCount = Array.from(items).filter(el => el.checked).length;
-            const statusEl = document.getElementById('beginnerCheckStatus');
-            if (!statusEl) return;
-            if (checkedCount === items.length && items.length > 0) {
-                statusEl.textContent = `🎉 ${checkedCount} / ${items.length} 투자 준비 완료!`;
-                statusEl.className = "text-[11px] font-extrabold text-emerald-700 bg-emerald-100 px-2.5 py-0.5 rounded-full";
-            } else {
-                statusEl.textContent = `${checkedCount} / ${items.length} 확인 완료`;
-                statusEl.className = "text-[11px] font-bold text-slate-500";
-            }
-        }
-
         function getMarketByTicker(ticker) {
             const norm = normalizeTicker(ticker);
             for (const sector in KOSPI200_COMPANIES) {
@@ -5098,9 +5062,6 @@ PRED_D5: [예상종가]원
             const scoreGrid = document.getElementById('beginnerScoreGrid');
             const jargonContainer = document.getElementById('beginnerJargonCards');
             if (!scoreGrid || !jargonContainer) return;
-
-            document.querySelectorAll('.beginner-check-item').forEach(el => { el.checked = false; });
-            updateBeginnerChecklistStatus();
 
             const res = calculateBeginnerQuantScore(ticker, qData, liveData);
             const isAggressive = (res.mode === 'aggressive');
