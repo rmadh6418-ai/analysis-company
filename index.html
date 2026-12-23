@@ -415,6 +415,88 @@
         </div>
 
         <!-- ============================================================== -->
+        <!-- 🏆 1.8. AI 종목분석기 70점 이상 우량 기업 스크리너 -->
+        <!-- ============================================================== -->
+        <div id="highScoreScreenerSection" class="bg-white p-5 rounded-xl shadow-sm border-2 border-emerald-200">
+            <details id="highScoreDetails" class="group" open>
+                <summary class="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-emerald-100 pb-3 cursor-pointer list-none focus:outline-none">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2">
+                            <span>🏆</span> AI 종목분석기 70점 이상 우량 기업
+                        </h2>
+                        <span id="highScoreCountBadge" class="text-xs font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300 px-2.5 py-0.5 rounded-full">
+                            분석중...
+                        </span>
+                        <button type="button" onclick="event.preventDefault(); event.stopPropagation(); renderHighScoreStocksTable(true);" class="bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded text-xs font-bold hover:bg-emerald-100 transition shadow-sm">
+                            점수 재계산 🔄
+                        </button>
+                    </div>
+                    <div class="flex items-center justify-between md:justify-end w-full md:w-auto">
+                        <p class="text-xs text-slate-500 hidden md:block mr-4">수익성·성장성·안전성·가격매력·수급 5대 지표 자동 채점</p>
+                        <span class="text-xs bg-emerald-100 text-emerald-800 px-3 py-1 rounded-full font-semibold group-open:bg-slate-200 group-open:text-slate-700 transition">접기 / 펼치기 ▼</span>
+                    </div>
+                </summary>
+
+                <div class="space-y-3 pt-4">
+                    <!-- 필터 및 정렬 컨트롤 바 -->
+                    <div class="bg-emerald-50/50 p-3 rounded-lg border border-emerald-100 flex flex-wrap items-center gap-2">
+                        <select id="highScoreMinSelect" onchange="renderHighScoreStocksTable()" class="border border-emerald-300 bg-white text-emerald-900 rounded-lg px-2.5 py-1.5 text-xs font-extrabold focus:outline-none cursor-pointer">
+                            <option value="70" selected>🟢 70점 이상 (추천)</option>
+                            <option value="75">🟢 75점 이상 (우수)</option>
+                            <option value="80">💎 80점 이상 (최상위)</option>
+                            <option value="85">👑 85점 이상 (초우량)</option>
+                        </select>
+
+                        <select id="highScoreMarketSelect" onchange="renderHighScoreStocksTable()" class="border border-slate-300 bg-white text-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-bold focus:outline-none cursor-pointer">
+                            <option value="ALL">전체 시장</option>
+                            <option value="KOSPI">🟦 KOSPI 200</option>
+                            <option value="KOSDAQ">🟩 KOSDAQ 150</option>
+                        </select>
+
+                        <select id="highScoreSectorSelect" onchange="renderHighScoreStocksTable()" class="border border-slate-300 bg-white text-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-bold focus:outline-none cursor-pointer">
+                            <option value="ALL">전체 섹터</option>
+                        </select>
+
+                        <select id="highScoreSortSelect" onchange="renderHighScoreStocksTable()" class="border border-slate-300 bg-white text-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-bold focus:outline-none cursor-pointer">
+                            <option value="total">🏆 종합 점수 높은 순</option>
+                            <option value="profit">💰 수익성 높은 순</option>
+                            <option value="growth">📈 성장성 높은 순</option>
+                            <option value="safety">🛡️ 재무 안전성 높은 순</option>
+                            <option value="value">🏷️ 가격 매력 높은 순</option>
+                            <option value="trend">🌊 차트·수급 높은 순</option>
+                            <option value="change">🔥 당일 등락률 높은 순</option>
+                        </select>
+
+                        <input type="text" id="highScoreSearchInput" oninput="renderHighScoreStocksTable()" placeholder="🔍 70점+ 종목 검색..." class="ml-auto border border-emerald-300 bg-white px-3 py-1.5 rounded-lg text-xs font-bold text-slate-700 focus:outline-none focus:border-emerald-500 w-full sm:w-48">
+                    </div>
+
+                    <!-- 70점 이상 종목 리스트 테이블 -->
+                    <div class="overflow-x-auto max-h-[460px] overflow-y-auto border border-slate-200 rounded-lg">
+                        <table class="w-full text-sm border-collapse">
+                            <thead class="sticky top-0 z-10">
+                                <tr class="bg-slate-100 text-slate-700 text-xs shadow-sm">
+                                    <th class="p-2 border text-center whitespace-nowrap w-12">순위</th>
+                                    <th class="p-2 border text-left whitespace-nowrap">시장 / 섹터</th>
+                                    <th class="p-2 border text-left whitespace-nowrap">종목명 (코드)</th>
+                                    <th class="p-2 border text-right whitespace-nowrap">현재가 (등락률)</th>
+                                    <th class="p-2 border text-center whitespace-nowrap bg-emerald-50 text-emerald-900">종합 점수</th>
+                                    <th class="p-2 border text-center whitespace-nowrap">5대 체력 (수익/성장/안전/가격/수급)</th>
+                                    <th class="p-2 border text-left whitespace-nowrap">핵심 강점 요약</th>
+                                    <th class="p-2 border text-center whitespace-nowrap">바로가기</th>
+                                </tr>
+                            </thead>
+                            <tbody id="highScoreTableBody">
+                                <tr>
+                                    <td colspan="8" class="text-center p-6 text-xs text-slate-400">전 종목 퀀트 점수를 계산하는 중입니다...</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </details>
+        </div>
+        
+        <!-- ============================================================== -->
         <!-- 🔍 2. 개별 종목 정밀 퀀트 분석기 -->
         <!-- ============================================================== -->
         <!-- 🌟 1. 검색창 박스: max-w-4xl 등 너비 제한 클래스 모두 제거하여 꽉 차게 만듦 -->
@@ -520,14 +602,6 @@
                         <p id="uiMa60Value" class="text-lg font-extrabold text-slate-800">-</p>
                     </div>
                 </div>
-                <!-- 👇 알고리즘 패턴 감지 박스 추가 👇 -->
-                <div class="mt-3 bg-indigo-50/50 p-3 rounded-lg border border-indigo-100 flex items-center gap-3">
-                    <span class="text-[11px] font-bold text-indigo-800 shrink-0">📊 알고리즘 패턴 감지:</span>
-                    <div id="chartPatternBadges" class="flex flex-wrap gap-1.5">
-                        <span class="text-[11px] text-slate-500">분석 대기중...</span>
-                    </div>
-                </div>
-            </div>
 
             <!-- 🧭 초보자 맞춤 AI 종목 분석기 (Easy Stock Analyzer) -->
             <div id="beginnerAnalyzerSection" class="bg-white rounded-xl shadow-sm border-2 border-indigo-200 overflow-hidden mt-4">
@@ -639,6 +713,16 @@
                 </div>
             </div>
 
+            <!-- 📊 알고리즘 패턴 감지 (실시간 캔들 차트 하단 배치) -->
+            <div class="bg-indigo-50/60 p-3.5 rounded-xl border border-indigo-200 shadow-sm flex flex-col sm:flex-row sm:items-center gap-2.5">
+                <span class="text-xs font-extrabold text-indigo-900 shrink-0 flex items-center gap-1">
+                    <span>📊</span> 알고리즘 패턴 감지:
+                </span>
+                <div id="chartPatternBadges" class="flex flex-wrap gap-1.5">
+                    <span class="text-[11px] text-slate-500">분석 대기중...</span>
+                </div>
+            </div>
+            
             <!-- 📰 실시간 뉴스 & 📄 DART 전자공시 통합 패널 -->
             <div id="infoSection" class="hidden mt-6 mb-8 flex flex-col gap-8">
                 <!-- 뉴스 패널 -->
@@ -2149,6 +2233,7 @@
             renderPortfolioTable();
             renderWatchlistTable();
             renderTradingJournalTable();
+            renderHighScoreStocksTable();
             startAutoRefreshTimer(); 
         };
 
@@ -4596,28 +4681,52 @@ PRED_D5: [예상종가]원
             }
         }
 
-        function renderBeginnerQuantScorecard(ticker, qData, liveData) {
-            const scoreGrid = document.getElementById('beginnerScoreGrid');
-            const jargonContainer = document.getElementById('beginnerJargonCards');
-            if (!scoreGrid || !jargonContainer) return;
+        function getMarketByTicker(ticker) {
+            const norm = normalizeTicker(ticker);
+            for (const sector in KOSPI200_COMPANIES) {
+                if (Object.values(KOSPI200_COMPANIES[sector]).includes(norm)) return 'KOSPI';
+            }
+            for (const sector in KOSDAQ150_COMPANIES) {
+                if (Object.values(KOSDAQ150_COMPANIES[sector]).includes(norm)) return 'KOSDAQ';
+            }
+            return '기타';
+        }
 
-            // 체크리스트 초기화
-            document.querySelectorAll('.beginner-check-item').forEach(el => { el.checked = false; });
-            updateBeginnerChecklistStatus();
+        function getLastItem(arr) {
+            return (arr && arr.length > 0) ? arr[arr.length - 1] : null;
+        }
 
-            const sector = getSectorByTicker(ticker);
+        // 🌟 초보자 맞춤 분석기 & 70점+ 스크리너가 100% 공유하는 단일 퀀트 채점 엔진
+        function calculateBeginnerQuantScore(ticker, qData, liveData = null) {
+            const normTicker = normalizeTicker(ticker);
+            const corpName = liveData?.corpName || qData?.name || CODE_TO_NAME[normTicker] || normTicker;
+            const market = getMarketByTicker(normTicker);
+            const sector = getSectorByTicker(normTicker);
             const baseline = SECTOR_BASELINES[sector] || SECTOR_BASELINES["default"];
             const fin = (qData && qData.finance) ? qData.finance : { years: [], revs: [], ops: [], opMs: [], npMs: [], debts: [], epss: [] };
             const tech = (qData && qData.tech) ? qData.tech : {};
 
-            const curPrice = parseInt(String(liveData?.price || qData?.price || '0').replace(/[^0-9]/g, ''), 10) || 0;
-            const perVal = parseFloat(String(liveData?.per || qData?.per || '').replace(/,/g, ''));
-            const pbrVal = parseFloat(String(liveData?.pbr || qData?.pbr || '').replace(/,/g, ''));
+            let rawPrice = liveData?.price;
+            if (!rawPrice) {
+                rawPrice = livePortfolioPrices[normTicker] || qData?.price || '0';
+            }
+            const curPrice = parseInt(String(rawPrice).replace(/[^0-9]/g, ''), 10) || 0;
+
+            let changeRateText = liveData?.changeRate || '';
+            if (!changeRateText) {
+                if (livePortfolioChanges[normTicker]) changeRateText = livePortfolioChanges[normTicker].text;
+                else changeRateText = qData?.changeRate || '-';
+            }
+            let changeRateNum = parseFloat(String(changeRateText).replace(/%/g, '').replace(/\+/g, '')) || 0;
+            if (String(changeRateText).includes('-')) changeRateNum = -Math.abs(changeRateNum);
+
+            const perVal = parseFloat(String(liveData?.per ?? qData?.per ?? '').replace(/,/g, ''));
+            const pbrVal = parseFloat(String(liveData?.pbr ?? qData?.pbr ?? '').replace(/,/g, ''));
             const rsiVal = parseFloat(tech.rsi);
             const m5 = parseInt(String(tech.ma5 || '').replace(/,/g, ''), 10) || 0;
             const m20 = parseInt(String(tech.ma20 || '').replace(/,/g, ''), 10) || 0;
             const m60 = parseInt(String(tech.ma60 || '').replace(/,/g, ''), 10) || 0;
-            const fInfo = getAccurateForeignData(ticker);
+            const fInfo = getAccurateForeignData(normTicker);
             const fIncDays = parseInt(qData?.foreignIncDays, 10) || 0;
 
             const opmSeries = parseFinSeries(fin.years, fin.opMs);
@@ -4626,9 +4735,9 @@ PRED_D5: [예상종가]원
             const opSeries = parseFinSeries(fin.years, fin.ops);
             const debtSeries = parseFinSeries(fin.years, fin.debts);
 
-            const latestOpm = opmSeries.actuals.at(-1) || opmSeries.all.at(-1) || null;
-            const latestNpm = npmSeries.actuals.at(-1) || npmSeries.all.at(-1) || null;
-            const latestDebt = debtSeries.actuals.at(-1) || debtSeries.all.at(-1) || null;
+            const latestOpm = getLastItem(opmSeries.actuals) || getLastItem(opmSeries.all);
+            const latestNpm = getLastItem(npmSeries.actuals) || getLastItem(npmSeries.all);
+            const latestDebt = getLastItem(debtSeries.actuals) || getLastItem(debtSeries.all);
 
             // 1) 수익성 점수
             let profitScore = 50;
@@ -4676,7 +4785,7 @@ PRED_D5: [예상종가]원
                 }
             }
 
-            // 3) 재무 안전성 점수 (금융·증권·보험 예외 처리 포함)
+            // 3) 재무 안전성 점수 (금융·증권·보험 업종 특성 자동 보정)
             let safetyScore = 55;
             let safetyDesc = "부채비율 데이터가 부족해요.";
             const isFinancialSector = sector.includes('금융') || sector.includes('증권') || sector.includes('보험');
@@ -4745,20 +4854,64 @@ PRED_D5: [예상종가]원
             trendScore = Math.max(15, Math.min(96, trendScore));
             const trendDesc = trendNotes.length > 0 ? trendNotes.join(' · ') : "차트 추세 데이터를 수집 중이에요.";
 
-            // 종합 점수 및 신호등
             const totalScore = Math.round((profitScore + growthScore + safetyScore + valueScore + trendScore) / 5);
+
+            // 가장 높은 점수 항목을 핵심 강점 요약으로 자동 선택
+            const strengthCandidates = [
+                { score: profitScore, label: '수익성', desc: profitDesc },
+                { score: growthScore, label: '성장성', desc: growthDesc },
+                { score: valueScore, label: '저평가', desc: valueDesc },
+                { score: safetyScore, label: '재무안전', desc: safetyDesc },
+                { score: trendScore, label: '수급·추세', desc: trendDesc }
+            ].sort((a, b) => b.score - a.score);
+
+            return {
+                ticker: normTicker,
+                corpName,
+                market,
+                sector,
+                baseline,
+                curPrice,
+                changeRateText,
+                changeRateNum,
+                perVal,
+                pbrVal,
+                rsiVal,
+                latestDebt,
+                isFinancialSector,
+                totalScore,
+                profitScore, profitDesc,
+                growthScore, growthDesc,
+                safetyScore, safetyDesc,
+                valueScore, valueDesc,
+                trendScore, trendDesc,
+                topStrength: strengthCandidates[0]
+            };
+        }
+
+        function renderBeginnerQuantScorecard(ticker, qData, liveData) {
+            const scoreGrid = document.getElementById('beginnerScoreGrid');
+            const jargonContainer = document.getElementById('beginnerJargonCards');
+            if (!scoreGrid || !jargonContainer) return;
+
+            document.querySelectorAll('.beginner-check-item').forEach(el => { el.checked = false; });
+            updateBeginnerChecklistStatus();
+
+            const res = calculateBeginnerQuantScore(ticker, qData, liveData);
+            const { totalScore, sector, baseline, perVal, pbrVal, rsiVal, latestDebt, isFinancialSector } = res;
+
             const totalEl = document.getElementById('beginnerTotalScore');
             const badgeEl = document.getElementById('beginnerSignalBadge');
             const verdictEl = document.getElementById('beginnerOneLineVerdict');
 
             if (totalEl) totalEl.textContent = totalScore;
             if (badgeEl && verdictEl) {
-                if (totalScore >= 72) {
+                if (totalScore >= 70) {
                     totalEl.className = "text-4xl font-black text-emerald-600";
                     badgeEl.className = "mt-1 px-3 py-1 rounded-full text-xs font-extrabold border bg-emerald-100 text-emerald-800 border-emerald-300";
-                    badgeEl.textContent = "🟢 초보자 관심 (기초체력 우수)";
+                    badgeEl.textContent = "🟢 초보자 관심 (70점+ 우량 체력)";
                     verdictEl.textContent = "재무·수익성·흐름이 전반적으로 탄탄해요. 분할 매수 타점을 확인해 보세요.";
-                } else if (totalScore >= 52) {
+                } else if (totalScore >= 50) {
                     totalEl.className = "text-4xl font-black text-amber-600";
                     badgeEl.className = "mt-1 px-3 py-1 rounded-full text-xs font-extrabold border bg-amber-100 text-amber-800 border-amber-300";
                     badgeEl.textContent = "🟡 신중 접근 (장단점 공존)";
@@ -4771,13 +4924,12 @@ PRED_D5: [예상종가]원
                 }
             }
 
-            // 5대 체력 바 렌더링
             const metrics = [
-                { icon: "💰", name: "돈 잘 버나요? (수익성)", score: profitScore, desc: profitDesc },
-                { icon: "📈", name: "성장하고 있나요? (성장성)", score: growthScore, desc: growthDesc },
-                { icon: "🛡️", name: "재무는 안전한가요? (안전성)", score: safetyScore, desc: safetyDesc },
-                { icon: "🏷️", name: "지금 비싼가요? (가격매력)", score: valueScore, desc: valueDesc },
-                { icon: "🌊", name: "차트·수급 흐름 (인기도)", score: trendScore, desc: trendDesc }
+                { icon: "💰", name: "돈 잘 버나요? (수익성)", score: res.profitScore, desc: res.profitDesc },
+                { icon: "📈", name: "성장하고 있나요? (성장성)", score: res.growthScore, desc: res.growthDesc },
+                { icon: "🛡️", name: "재무는 안전한가요? (안전성)", score: res.safetyScore, desc: res.safetyDesc },
+                { icon: "🏷️", name: "지금 비싼가요? (가격매력)", score: res.valueScore, desc: res.valueDesc },
+                { icon: "🌊", name: "차트·수급 흐름 (인기도)", score: res.trendScore, desc: res.trendDesc }
             ];
 
             scoreGrid.innerHTML = metrics.map(m => {
@@ -4797,7 +4949,6 @@ PRED_D5: [예상종가]원
                 `;
             }).join('');
 
-            // 초보자용 지표 쉬운 번역 카드 4종
             const perExplain = (!isNaN(perVal) && perVal > 0)
                 ? `지금 버는 이익으로 회사 몸값을 다 회수하는 데 약 <b>${perVal}년</b> 걸려요. (${sector} 기준 ${baseline.per}배)`
                 : `현재 적자 또는 데이터 부족으로 계산되지 않아요. 흑자 전환 여부를 확인하세요.`;
@@ -4833,6 +4984,167 @@ PRED_D5: [예상종가]원
                     <p class="text-[11px] text-slate-600 leading-relaxed">${c.desc}</p>
                 </div>
             `).join('');
+        }
+
+        // =========================================================================
+        // 🏆 AI 종목분석기 70점 이상 우량 기업 스크리너 렌더링 & 액션
+        // =========================================================================
+        function renderHighScoreStocksTable(showToast = false) {
+            const tbody = document.getElementById('highScoreTableBody');
+            const countBadge = document.getElementById('highScoreCountBadge');
+            const sectorSelect = document.getElementById('highScoreSectorSelect');
+            if (!tbody) return;
+
+            if (!globalQuantData || Object.keys(globalQuantData).length === 0) {
+                tbody.innerHTML = `<tr><td colspan="8" class="text-center p-6 text-xs text-slate-400">퀀트 데이터(quant_data.json)가 아직 로드되지 않았습니다.</td></tr>`;
+                if (countBadge) countBadge.textContent = "0개 종목";
+                return;
+            }
+
+            const minScore = parseInt(document.getElementById('highScoreMinSelect')?.value || '70', 10);
+            const marketFilter = document.getElementById('highScoreMarketSelect')?.value || 'ALL';
+            const prevSector = sectorSelect ? sectorSelect.value : 'ALL';
+            const sortMode = document.getElementById('highScoreSortSelect')?.value || 'total';
+            const keyword = (document.getElementById('highScoreSearchInput')?.value || '').trim().toLowerCase();
+
+            // 전 종목 채점
+            const allScored = [];
+            for (const [rawCode, qData] of Object.entries(globalQuantData)) {
+                if (!qData || typeof qData !== 'object' || (qData.price === undefined && !qData.finance)) continue;
+                const scored = calculateBeginnerQuantScore(rawCode, qData, null);
+                if (scored.totalScore >= minScore) {
+                    allScored.push(scored);
+                }
+            }
+
+            // 섹터 드롭다운 동적 업데이트 (현재 선택 유지)
+            if (sectorSelect) {
+                const uniqueSectors = [...new Set(allScored.map(s => s.sector))].sort((a, b) => a.localeCompare(b, 'ko'));
+                let secHtml = `<option value="ALL">전체 섹터 (${uniqueSectors.length})</option>`;
+                uniqueSectors.forEach(sec => {
+                    secHtml += `<option value="${escapeHtmlBeginner(sec)}" ${sec === prevSector ? 'selected' : ''}>${escapeHtmlBeginner(sec)}</option>`;
+                });
+                sectorSelect.innerHTML = secHtml;
+            }
+            const sectorFilter = sectorSelect ? sectorSelect.value : 'ALL';
+
+            // 시장·섹터·검색어 필터링
+            let filtered = allScored.filter(s => {
+                if (marketFilter !== 'ALL' && s.market !== marketFilter) return false;
+                if (sectorFilter !== 'ALL' && s.sector !== sectorFilter) return false;
+                if (keyword && !s.corpName.toLowerCase().includes(keyword) && !s.ticker.toLowerCase().includes(keyword)) return false;
+                return true;
+            });
+
+            // 정렬
+            filtered.sort((a, b) => {
+                if (sortMode === 'profit') return (b.profitScore - a.profitScore) || (b.totalScore - a.totalScore);
+                if (sortMode === 'growth') return (b.growthScore - a.growthScore) || (b.totalScore - a.totalScore);
+                if (sortMode === 'safety') return (b.safetyScore - a.safetyScore) || (b.totalScore - a.totalScore);
+                if (sortMode === 'value') return (b.valueScore - a.valueScore) || (b.totalScore - a.totalScore);
+                if (sortMode === 'trend') return (b.trendScore - a.trendScore) || (b.totalScore - a.totalScore);
+                if (sortMode === 'change') return (b.changeRateNum - a.changeRateNum) || (b.totalScore - a.totalScore);
+                return (b.totalScore - a.totalScore) || (b.changeRateNum - a.changeRateNum);
+            });
+
+            if (countBadge) countBadge.textContent = `${filtered.length}개 종목 (${minScore}점↑)`;
+
+            if (filtered.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="8" class="text-center p-6 text-xs text-slate-400">조건(${minScore}점 이상)에 해당하는 기업이 없습니다. 기준 점수나 필터를 조정해 보세요.</td></tr>`;
+                if (showToast) notifyUser(`조건에 맞는 종목이 없습니다.`);
+                return;
+            }
+
+            const miniScoreChip = (label, score) => {
+                const cls = score >= 80
+                    ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                    : (score >= 60 ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-slate-100 text-slate-600 border-slate-200');
+                return `<span class="inline-block text-[10px] font-bold px-1.5 py-0.5 rounded border ${cls} whitespace-nowrap">${label} ${score}</span>`;
+            };
+
+            let html = '';
+            filtered.forEach((s, idx) => {
+                const safeName = String(s.corpName).replace(/'/g, "\\'");
+                const marketBadge = s.market === 'KOSPI'
+                    ? `<span class="text-[10px] font-extrabold bg-indigo-100 text-indigo-800 px-1.5 py-0.5 rounded">KOSPI</span>`
+                    : (s.market === 'KOSDAQ'
+                        ? `<span class="text-[10px] font-extrabold bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded">KOSDAQ</span>`
+                        : `<span class="text-[10px] font-bold bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">기타</span>`);
+
+                const rateCls = s.changeRateNum > 0 ? 'text-red-500 font-bold' : (s.changeRateNum < 0 ? 'text-blue-500 font-bold' : 'text-slate-500');
+                const scoreBadgeCls = s.totalScore >= 85
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : (s.totalScore >= 80 ? 'bg-emerald-500 text-white' : 'bg-emerald-100 text-emerald-800 border border-emerald-300');
+
+                const isInWatchlist = userWatchlist.some(w => normalizeTicker(w.ticker) === s.ticker);
+                const watchBtnHtml = isInWatchlist
+                    ? `<span class="text-[11px] bg-amber-50 text-amber-700 border border-amber-200 px-2 py-1 rounded font-bold">⭐등록됨</span>`
+                    : `<button onclick="quickAddWatchlistFromScreener('${s.ticker}', '${safeName}')" class="text-[11px] bg-amber-100 text-amber-800 hover:bg-amber-500 hover:text-white px-2 py-1 rounded transition font-bold">+관심</button>`;
+
+                html += `
+                <tr class="hover:bg-emerald-50/40 transition border-b">
+                    <td class="p-2 text-center font-extrabold text-slate-500 text-xs">${idx + 1}</td>
+                    <td class="p-2 text-left whitespace-nowrap">
+                        <div class="flex items-center gap-1.5">${marketBadge}<span class="text-xs font-bold text-slate-700">${escapeHtmlBeginner(s.sector)}</span></div>
+                    </td>
+                    <td class="p-2 text-left whitespace-nowrap">
+                        <button onclick="selectCompany('${safeName}', '${s.ticker}')" class="font-extrabold text-slate-800 hover:text-indigo-600 underline underline-offset-2 text-left">${escapeHtmlBeginner(s.corpName)}</button>
+                        <span class="text-[10px] font-mono text-slate-400 ml-1">${s.ticker}</span>
+                    </td>
+                    <td class="p-2 text-right whitespace-nowrap">
+                        <div class="font-bold text-slate-800">${s.curPrice > 0 ? s.curPrice.toLocaleString() + '원' : '-'}</div>
+                        <div class="text-[11px] ${rateCls}">${escapeHtmlBeginner(s.changeRateText)}</div>
+                    </td>
+                    <td class="p-2 text-center whitespace-nowrap bg-emerald-50/40">
+                        <span class="inline-block px-2.5 py-1 rounded-full text-xs font-black ${scoreBadgeCls}">${s.totalScore}점</span>
+                    </td>
+                    <td class="p-2 text-center whitespace-nowrap">
+                        <div class="flex items-center justify-center gap-1">
+                            ${miniScoreChip('수익', s.profitScore)}
+                            ${miniScoreChip('성장', s.growthScore)}
+                            ${miniScoreChip('안전', s.safetyScore)}
+                            ${miniScoreChip('가격', s.valueScore)}
+                            ${miniScoreChip('수급', s.trendScore)}
+                        </div>
+                    </td>
+                    <td class="p-2 text-left text-[11px] text-slate-600 min-w-[200px] max-w-[260px]">
+                        <span class="font-extrabold text-emerald-700 mr-1">[${s.topStrength.label}]</span>${escapeHtmlBeginner(s.topStrength.desc)}
+                    </td>
+                    <td class="p-2 text-center whitespace-nowrap">
+                        <div class="flex items-center justify-center gap-1">
+                            <button onclick="selectCompany('${safeName}', '${s.ticker}')" class="text-[11px] bg-indigo-100 text-indigo-700 hover:bg-indigo-600 hover:text-white px-2 py-1 rounded transition font-bold">AI분석</button>
+                            ${watchBtnHtml}
+                        </div>
+                    </td>
+                </tr>
+                `;
+            });
+
+            tbody.innerHTML = html;
+            if (showToast) notifyUser(`🏆 AI 종목분석기 ${minScore}점 이상 우량 기업 ${filtered.length}개를 업데이트했습니다.`);
+        }
+
+        function quickAddWatchlistFromScreener(ticker, corpName) {
+            const norm = normalizeTicker(ticker);
+            if (userWatchlist.some(w => normalizeTicker(w.ticker) === norm)) {
+                notifyUser(`[${corpName}] 종목은 이미 관심종목에 등록되어 있습니다.`);
+                return;
+            }
+            userWatchlist.push({ ticker: norm, corpName });
+            saveWatchlistToLocal();
+            renderWatchlistTable();
+            renderHighScoreStocksTable(false);
+            notifyUser(`⭐ [${corpName}] 종목을 관심종목에 추가했습니다.`);
+        }
+
+        function scrollToHighScoreScreener() {
+            const detailsEl = document.getElementById('highScoreDetails');
+            const secEl = document.getElementById('highScoreScreenerSection');
+            if (detailsEl) detailsEl.open = true;
+            if (secEl) {
+                const topPos = secEl.getBoundingClientRect().top + window.pageYOffset - 20;
+                window.scrollTo({ top: topPos, behavior: 'smooth' });
+            }
         }
 
         async function runBeginnerStockAnalyzer() {
