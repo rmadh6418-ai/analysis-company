@@ -255,28 +255,21 @@ def _normalize_yyyymmdd(value):
 
 
 def fetch_daily_chart_data(session, ticker, basic_data=None):
-    """네이버 최신 일봉 API를 우선 사용하고, 당일 캔들이 빠졌으면 fchart와 실시간 시세로 보정한다.
+    """네이버 최신 일봉 API(/day)로 250봉을 우선 수집하고, 200봉 미만이거나 당일 봉이 빠졌으면 fchart와 실시간 시세로 보정한다.
 
     반환: dates, opens, highs, lows, closes, volumes, source
     dates는 YYYYMMDD이며 모든 배열은 오래된 날짜부터 최신 날짜 순서다.
     """
-    today = _kst_now().strftime("%Y%m%d")
-    tomorrow = (_kst_now() + timedelta(days=1)).strftime("%Y%m%d")
-    start_date = (_kst_now() - timedelta(days=400)).strftime("%Y%m%d")
+    now_kst = _kst_now()
+    today = now_kst.strftime("%Y%m%d")
+    tomorrow = (now_kst + timedelta(days=1)).strftime("%Y%m%d")
+    start_date = (now_kst - timedelta(days=420)).strftime("%Y%m%d")
     by_date = {}
     source = ""
 
-    # 1) 최신 네이버 차트 API
-    try:
-        url = (
-            f"https://api.stock.naver.com/chart/domestic/item/{ticker}"
-            f"?periodType=dayCandle&startDateTime={start_date}&endDateTime={tomorrow}"
-        )
-        response = session.get(url, timeout=10)
-        response.raise_for_status()
-        payload = response.json()
-        price_infos = payload.get("priceInfos", []) if isinstance(payload, dict) else []
-        for item in price_infos:
+    def _append_items(items):
+        added = 0
+        for item in items if isinstance(items, list) else []:
             date = _normalize_yyyymmdd(
                 item.get("localDate") or item.get("localTradedAt") or item.get("date")
             )
@@ -284,17 +277,38 @@ def fetch_daily_chart_data(session, ticker, basic_data=None):
             h = _to_float(item.get("highPrice"))
             l = _to_float(item.get("lowPrice"))
             c = _to_float(item.get("closePrice"))
-            v = _to_float(item.get("accumulatedTradingVolume"), 0)
+            v = _to_float(item.get("accumulatedTradingVolume") or item.get("volume"), 0)
             if date and all(val is not None and val > 0 for val in (o, h, l, c)):
+                if date not in by_date:
+                    added += 1
                 by_date[date] = (date, o, h, l, c, v or 0)
+        return added
+
+    # 1) 최신 네이버 기간 지정 일봉 API (/day + YYYYMMDD0000 12자리 형식)
+    try:
+        url = (
+            f"https://api.stock.naver.com/chart/domestic/item/{ticker}/day"
+            f"?startDateTime={start_date}0000&endDateTime={tomorrow}0000"
+        )
+        response = session.get(url, timeout=10)
+        response.raise_for_status()
+        payload = response.json()
+        if isinstance(payload, list):
+            price_infos = payload
+        elif isinstance(payload, dict):
+            price_infos = payload.get("priceInfos", payload.get("items", []))
+        else:
+            price_infos = []
+        _append_items(price_infos)
         if by_date:
-            source = "NAVER_CHART_API"
+            source = "NAVER_CHART_DAY_API"
     except Exception as exc:
-        print(f"[{ticker}] 최신 차트 API 실패: {exc}")
+        print(f"[{ticker}] 최신 일봉(/day) API 실패: {exc}")
 
     # 2) 모바일 가격 이력 API 백업 (1단계 실패 시 - 200일선 확보를 위해 최대 5페이지 조회)
-    if not by_date:
+    if len(by_date) < 200:
         try:
+            before_cnt = len(by_date)
             for page in range(1, 6):
                 url = f"https://m.stock.naver.com/api/stock/{ticker}/price?pageSize=60&page={page}"
                 response = session.get(url, timeout=10)
@@ -304,28 +318,17 @@ def fetch_daily_chart_data(session, ticker, basic_data=None):
                     payload = payload.get("priceInfos", payload.get("items", []))
                 if not isinstance(payload, list) or not payload:
                     break
-                for item in payload:
-                    date = _normalize_yyyymmdd(
-                        item.get("localDate") or item.get("localTradedAt") or item.get("date")
-                    )
-                    o = _to_float(item.get("openPrice"))
-                    h = _to_float(item.get("highPrice"))
-                    l = _to_float(item.get("lowPrice"))
-                    c = _to_float(item.get("closePrice"))
-                    v = _to_float(item.get("accumulatedTradingVolume"), 0)
-                    if date and all(val is not None and val > 0 for val in (o, h, l, c)):
-                        by_date[date] = (date, o, h, l, c, v or 0)
+                _append_items(payload)
                 if len(by_date) >= 250:
                     break
-            if by_date:
-                source = "NAVER_PRICE_API"
+            if len(by_date) > before_cnt:
+                source = f"{source}+NAVER_PRICE_API" if source else "NAVER_PRICE_API"
         except Exception as exc:
             print(f"[{ticker}] 모바일 가격 이력 API 실패: {exc}")
 
-    # 3) fchart XML 보완: 데이터가 비었거나 '오늘 날짜 캔들'이 아직 없으면 실행
-    now_kst = _kst_now()
+    # 3) fchart XML 보완: 200봉 미만이거나(과거봉 보충) 평일 장중 오늘 캔들이 빠졌을 때 실행
     is_market_day_time = (now_kst.weekday() < 5 and now_kst.hour >= 9)
-    need_fchart = (not by_date) or (is_market_day_time and max(by_date) < today)
+    need_fchart = (len(by_date) < 200) or (is_market_day_time and max(by_date) < today)
     if need_fchart:
         try:
             is_full_fallback = (len(by_date) == 0)
@@ -336,7 +339,8 @@ def fetch_daily_chart_data(session, ticker, basic_data=None):
             )
             response = session.get(url, timeout=10)
             response.raise_for_status()
-            added_today_from_fchart = False
+            added_today = False
+            added_past = False
             for data_str in re.findall(r'<item\s+data="([^"]+)"', response.text):
                 parts = data_str.split("|")
                 if len(parts) < 6:
@@ -347,13 +351,19 @@ def fetch_daily_chart_data(session, ticker, basic_data=None):
                     continue
                 if is_full_fallback:
                     by_date[date] = (date, o, h, l, c, v or 0)
-                elif date > latest_existing:
+                elif date not in by_date:
                     by_date[date] = (date, o, h, l, c, v or 0)
-                    added_today_from_fchart = True
+                    if latest_existing and date > latest_existing:
+                        added_today = True
+                    else:
+                        added_past = True
             if is_full_fallback and by_date:
                 source = "NAVER_FCHART_FALLBACK"
-            elif added_today_from_fchart:
-                source += "+FCHART_TODAY"
+            else:
+                if added_past:
+                    source += "+FCHART_PAST"
+                if added_today:
+                    source += "+FCHART_TODAY"
         except Exception as exc:
             print(f"[{ticker}] fchart 보완 실패: {exc}")
 
@@ -425,7 +435,7 @@ def fetch_daily_chart_data(session, ticker, basic_data=None):
     if not by_date:
         raise RuntimeError(f"{ticker}: 네이버 일봉 데이터를 가져오지 못했습니다.")
 
-    # 날짜순 정렬 후 최신 250개 봉 사용 (200일 이동평균선 계산용)
+    # 날짜순 정렬 후 최신 250개 봉 사용 (120·200일 이동평균선 계산용)
     rows = [by_date[d] for d in sorted(by_date)][-250:]
     dates = [r[0] for r in rows]
     opens = [r[1] for r in rows]
