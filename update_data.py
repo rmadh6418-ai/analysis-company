@@ -30,6 +30,46 @@ mpl.rcParams['axes.unicode_minus'] = False
 import threading
 CHART_LOCK = threading.Lock()
 
+# 👇 바로 아래에 추가
+THREAD_LOCAL = threading.local()
+
+def get_thread_session():
+    if not hasattr(THREAD_LOCAL, "session"):
+        s = requests.Session()
+        s.headers.update({
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+            "Referer": "https://finance.naver.com/",
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+            "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7"
+        })
+        THREAD_LOCAL.session = s
+    return THREAD_LOCAL.session
+    
+PREV_QUANT_DATA = {}
+
+def get_cached_free_float(ticker, max_age_days=7):
+    prev = PREV_QUANT_DATA.get(ticker)
+    if not isinstance(prev, dict) or prev.get("freeFloatStatus") != "OK":
+        return None
+
+    rate_str = str(prev.get("freeFloatRate", "")).replace("%", "").strip()
+    updated_at_str = prev.get("freeFloatUpdatedAt")
+    if not rate_str or rate_str == "-" or not updated_at_str:
+        return None
+
+    try:
+        rate_val = float(rate_str)
+        if not (0 < rate_val <= 100):
+            return None
+        updated_dt = datetime.fromisoformat(str(updated_at_str))
+        if updated_dt.tzinfo is not None:
+            updated_dt = updated_dt.replace(tzinfo=None)
+        if timedelta(days=-1) <= (datetime.now() - updated_dt) <= timedelta(days=max_age_days):
+            return prev
+    except Exception:
+        return None
+    return None
+
 # ================= KOSPI 200 전체 종목 분류 ================= #
 KOSPI200_SECTORS = {
     "반도체·IT·장비": {"삼성전자": "005930", "SK하이닉스": "000660", "삼성전기": "009150", "LG이노텍": "011070", "LG전자": "066570", "LG디스플레이": "034220", "한미반도체": "042700", "DB하이텍": "000990", "이수페타시스": "007660", "해성디에스": "195870", "LX세미콘": "108320", "한솔케미칼": "014680", "삼화콘덴서": "001820", "케이씨": "029460", "케이씨텍": "281820"},
@@ -283,7 +323,9 @@ def fetch_daily_chart_data(session, ticker, basic_data=None):
             print(f"[{ticker}] 모바일 가격 이력 API 실패: {exc}")
 
     # 3) fchart XML 보완: 데이터가 비었거나 '오늘 날짜 캔들'이 아직 없으면 실행
-    need_fchart = (not by_date) or (max(by_date) < today)
+    now_kst = _kst_now()
+    is_market_day_time = (now_kst.weekday() < 5 and now_kst.hour >= 9)
+    need_fchart = (not by_date) or (is_market_day_time and max(by_date) < today)
     if need_fchart:
         try:
             is_full_fallback = (len(by_date) == 0)
@@ -647,14 +689,7 @@ def fetch_stock_data(name, ticker):
         "finance": { "years": [], "revs": [], "ops": [], "opMs": [], "npMs": [], "debts": [], "epss": [] }
     }
     
-    session = requests.Session()
-    # 🌟 [우회 로직] GitHub Actions IP 차단을 강력하게 방어하는 브라우저 위장 헤더
-    session.headers.update({
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-        "Referer": "https://finance.naver.com/",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-        "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7"
-    })
+    session = get_thread_session()
     
     # API 데이터 요청 (에러 방어)
     try: res_basic = session.get(f"https://m.stock.naver.com/api/stock/{ticker}/basic", timeout=5).json()
@@ -975,82 +1010,99 @@ def fetch_stock_data(name, ticker):
                 if digits and int(digits) > 0: stock_info["targetPrice"] = f"{int(digits):,}"
     except: pass
 
-    # 유동주식비율은 WiseReport 회사현황에서 별도로 수집한다.
-    try:
-        found_rate, found_float_shares, found_source, found_url = fetch_free_float_from_wisereport(
-            session, ticker
-        )
-        if found_rate is not None:
-            stock_info["freeFloatRate"] = f"{found_rate:.2f}%"
-            stock_info["freeFloatSource"] = found_source
-            stock_info["freeFloatStatus"] = "OK"
-            stock_info["freeFloatUpdatedAt"] = datetime.now().isoformat(timespec="seconds")
-            stock_info["freeFloatUrl"] = found_url
+    # 유동주식비율은 7일 이내 정상 캐시가 있으면 재사용하고, 없을 때만 WiseReport에서 수집한다.
+    cached_ff = get_cached_free_float(ticker, max_age_days=7)
+    if cached_ff:
+        stock_info["freeFloatRate"] = cached_ff["freeFloatRate"]
+        stock_info["freeFloatSource"] = cached_ff.get("freeFloatSource") or "WiseReport company overview"
+        stock_info["freeFloatStatus"] = "OK"
+        stock_info["freeFloatUpdatedAt"] = cached_ff["freeFloatUpdatedAt"]
+        stock_info["freeFloatUrl"] = cached_ff.get("freeFloatUrl")
 
-            # 원천 페이지가 유동주식수를 함께 제공하면 그 수치를 우선 사용한다.
-            if found_float_shares is not None and found_float_shares > 0:
-                stock_info["floatingShares"] = int(found_float_shares)
-                stock_info["floatingSharesMethod"] = "SOURCE_DIRECT"
-            elif stock_info["totalShares"] > 0:
-                stock_info["floatingShares"] = round(
-                    stock_info["totalShares"] * found_rate / 100
-                )
-                stock_info["floatingSharesMethod"] = "TOTAL_SHARES_X_RATE"
-        else:
-            stock_info["freeFloatStatus"] = (
-                "REQUEST_ERROR" if str(found_source).startswith("REQUEST_ERROR") else "UNAVAILABLE"
+        cached_float_shares = int(cached_ff.get("floatingShares") or 0)
+        if cached_float_shares > 0:
+            stock_info["floatingShares"] = cached_float_shares
+            stock_info["floatingSharesMethod"] = cached_ff.get("floatingSharesMethod") or "CACHED"
+        elif stock_info["totalShares"] > 0:
+            rate_num = float(str(cached_ff["freeFloatRate"]).replace("%", "").strip())
+            stock_info["floatingShares"] = round(stock_info["totalShares"] * rate_num / 100)
+            stock_info["floatingSharesMethod"] = "TOTAL_SHARES_X_RATE"
+    else:
+        try:
+            found_rate, found_float_shares, found_source, found_url = fetch_free_float_from_wisereport(
+                session, ticker
             )
-            stock_info["freeFloatSource"] = found_source
-            stock_info["freeFloatUrl"] = found_url
-    except Exception as e:
-        stock_info["freeFloatStatus"] = "ERROR"
-        stock_info["freeFloatSource"] = f"{e.__class__.__name__}: {e}"
-        print(f"[{ticker}] 유동비율 수집 오류: {e}")
+            if found_rate is not None:
+                stock_info["freeFloatRate"] = f"{found_rate:.2f}%"
+                stock_info["freeFloatSource"] = found_source
+                stock_info["freeFloatStatus"] = "OK"
+                stock_info["freeFloatUpdatedAt"] = datetime.now().isoformat(timespec="seconds")
+                stock_info["freeFloatUrl"] = found_url
 
-    # 기존 네이버 HTML 백업은 목표주가/배당/PER/PBR에만 사용한다.
-    # 현재 finance.naver.com 구형 주소는 새 증권 페이지로 이동하므로 유동비율 파싱에는 쓰지 않는다.
-    try:
-        naver_html_response = session.get(
-            f"https://finance.naver.com/item/main.naver?code={ticker}",
-            timeout=10,
-            allow_redirects=True,
-        )
-        html = naver_html_response.text
+                # 원천 페이지가 유동주식수를 함께 제공하면 그 수치를 우선 사용한다.
+                if found_float_shares is not None and found_float_shares > 0:
+                    stock_info["floatingShares"] = int(found_float_shares)
+                    stock_info["floatingSharesMethod"] = "SOURCE_DIRECT"
+                elif stock_info["totalShares"] > 0:
+                    stock_info["floatingShares"] = round(
+                        stock_info["totalShares"] * found_rate / 100
+                    )
+                    stock_info["floatingSharesMethod"] = "TOTAL_SHARES_X_RATE"
+            else:
+                stock_info["freeFloatStatus"] = (
+                    "REQUEST_ERROR" if str(found_source).startswith("REQUEST_ERROR") else "UNAVAILABLE"
+                )
+                stock_info["freeFloatSource"] = found_source
+                stock_info["freeFloatUrl"] = found_url
+        except Exception as e:
+            stock_info["freeFloatStatus"] = "ERROR"
+            stock_info["freeFloatSource"] = f"{e.__class__.__name__}: {e}"
+            print(f"[{ticker}] 유동비율 수집 오류: {e}")
 
-        if stock_info["targetPrice"] == "-":
-            idx = html.find("목표주가")
-            if idx != -1:
-                nums = re.findall(r"[\d,]{4,}", html[idx:idx + 200])
-                for n in nums:
-                    clean_n = n.replace(",", "").strip()
-                    if clean_n.isdigit() and int(clean_n) > 0:
-                        stock_info["targetPrice"] = f"{int(clean_n):,}"
-                        break
+    # 기존 네이버 HTML 백업은 목표주가/배당/PER/PBR 중 비어있는 값이 있을 때만 실행한다.
+    if any(stock_info[k] == "-" for k in ("targetPrice", "dividend", "per", "pbr")):
+        try:
+            naver_html_response = session.get(
+                f"https://finance.naver.com/item/main.naver?code={ticker}",
+                timeout=10,
+                allow_redirects=True,
+            )
+            html = naver_html_response.text
 
-        if stock_info["dividend"] == "-":
-            idx = html.find("배당수익률")
-            if idx != -1:
-                nums = re.findall(r">\s*([\d.]+)\s*<", html[idx:idx + 200])
-                for n in nums:
-                    if n.replace(".", "", 1).isdigit():
-                        stock_info["dividend"] = n + "%"
-                        break
+            if stock_info["targetPrice"] == "-":
+                idx = html.find("목표주가")
+                if idx != -1:
+                    nums = re.findall(r"[\d,]{4,}", html[idx:idx + 200])
+                    for n in nums:
+                        clean_n = n.replace(",", "").strip()
+                        if clean_n.isdigit() and int(clean_n) > 0:
+                            stock_info["targetPrice"] = f"{int(clean_n):,}"
+                            break
 
-        if stock_info["per"] == "-":
-            idx = html.find("PER")
-            if idx != -1:
-                match = re.search(r"<em[^>]*>([\d.]+)</em>", html[idx:idx + 200])
-                if match:
-                    stock_info["per"] = match.group(1)
+            if stock_info["dividend"] == "-":
+                idx = html.find("배당수익률")
+                if idx != -1:
+                    nums = re.findall(r">\s*([\d.]+)\s*<", html[idx:idx + 200])
+                    for n in nums:
+                        if n.replace(".", "", 1).isdigit():
+                            stock_info["dividend"] = n + "%"
+                            break
 
-        if stock_info["pbr"] == "-":
-            idx = html.find("PBR")
-            if idx != -1:
-                match = re.search(r"<em[^>]*>([\d.]+)</em>", html[idx:idx + 200])
-                if match:
-                    stock_info["pbr"] = match.group(1)
-    except Exception as e:
-        print(f"[{ticker}] 네이버 보조 HTML 요청 실패: {e}")
+            if stock_info["per"] == "-":
+                idx = html.find("PER")
+                if idx != -1:
+                    match = re.search(r"<em[^>]*>([\d.]+)</em>", html[idx:idx + 200])
+                    if match:
+                        stock_info["per"] = match.group(1)
+
+            if stock_info["pbr"] == "-":
+                idx = html.find("PBR")
+                if idx != -1:
+                    match = re.search(r"<em[^>]*>([\d.]+)</em>", html[idx:idx + 200])
+                    if match:
+                        stock_info["pbr"] = match.group(1)
+        except Exception as e:
+            print(f"[{ticker}] 네이버 보조 HTML 요청 실패: {e}")
 
     # 재무제표 
     try:
@@ -1184,6 +1236,13 @@ def fetch_stock_data(name, ticker):
 # ================= 스크립트 실행 진입점 ================= #
 if __name__ == "__main__":
     quant_data = {}
+    if os.path.exists("quant_data.json"):
+        try:
+            with open("quant_data.json", "r", encoding="utf-8") as f:
+                PREV_QUANT_DATA.update(json.load(f))
+            print(f"📦 기존 quant_data.json 캐시 로드 완료 ({len(PREV_QUANT_DATA)}개 종목)")
+        except Exception as e:
+            print(f"⚠️ 기존 캐시 로드 생략: {e}")
     print(f"🚀 총 {len(TARGET_STOCKS)}개 주식 데이터 초고속 수집 및 퀀트 지표(MA, RSI, MACD, 주식수) 연산 시작...")
     start_time = time.time()
     
@@ -1194,8 +1253,9 @@ if __name__ == "__main__":
             ticker, data = future.result()
             quant_data[ticker] = data
 
+    # 👇 수정 후 (파일 용량 약 40% 감소 → 브라우저 로딩 빨라짐)
     with open("quant_data.json", "w", encoding="utf-8") as f:
-        json.dump(quant_data, f, ensure_ascii=False, indent=2)
+        json.dump(quant_data, f, ensure_ascii=False, separators=(',', ':'))
         # 🌟 오늘 패턴에 해당하지 않는 옛날 차트 이미지 자동 삭제
     os.makedirs("charts", exist_ok=True)
     active_chart_files = {
