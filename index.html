@@ -2273,6 +2273,32 @@
         };
         // =========================================================================
 
+        // =========================================================================
+        // 🌟 월~금 09:00~19:59 자동 갱신 타이머 로직
+        // =========================================================================
+        function startAutoRefreshTimer() {
+            setInterval(async () => {
+                const now = new Date();
+                const day = now.getDay();
+                const hour = now.getHours();
+
+                if (day >= 1 && day <= 5 && hour >= 9 && hour < 20) {
+                    document.getElementById('autoRefreshStatusPort').classList.remove('hidden');
+                    document.getElementById('autoRefreshStatusWatch').classList.remove('hidden');
+
+                    if (userWatchlist.length > 0) {
+                        await refreshWatchlistPrices(true);
+                    }
+                    if (userPortfolio.length > 0 || userTradingJournal.length > 0) {
+                        await refreshPortfolioPrices(true);
+                    }
+                } else {
+                    document.getElementById('autoRefreshStatusPort').classList.add('hidden');
+                    document.getElementById('autoRefreshStatusWatch').classList.add('hidden');
+                }
+            }, 30000);
+        }
+        
         async function refreshRealTimePrice() {
             if (!lastFetchedData || !lastFetchedData.ticker) { window.location.reload(); return; }
 
@@ -2913,7 +2939,7 @@
                         if (isMa200Lowest(tech, currentPriceNum) || cp.includes('200일선 최하단') || cp.includes('200일선최하단')) {
                             signals.push('200일선 최하단');
                         }
-                    
+                    }
                     // 선택된 패턴 중 1개라도 해당 종목의 signals 배열에 포함되어 있는지 확인 (OR 조건)
                     return requiredPatterns.some(pattern => signals.includes(pattern));
                 });
@@ -4145,8 +4171,6 @@
                 runGeminiAnalysisOnly(mode),
                 runBeginnerStockAnalyzer()
             ]);
-            // 🤖 3) 초보자 맞춤 AI 기업 해설 순차 실행
-            await runBeginnerStockAnalyzer();
         }
 
         function calculateValuation() {
@@ -6307,10 +6331,8 @@ ${text}`;
                 fetch(`https://rmadh6418-ai.github.io/us-stock-dashboard/index.html?_=${Date.now()}`, { cache: 'no-store' })
                     .then(r => r.ok ? r.text() : null).catch(() => null)
             ]);
-            // 이후 기존 파싱 코드에서 fetch 대신 위 indexAreas, krHtmlText, usHtmlText를 바로 사용;
-            
-            // 1. 코스피/코스닥 네이버 1초 단위 실시간 데이터
-            const indexAreas = await fetchNaverDirectJsonp("SERVICE_INDEX:KOSPI,KOSDAQ");
+
+            // 1. 코스피/코스닥 네이버 실시간 데이터
             if (indexAreas) {
                 for (const area of indexAreas) {
                     for (const d of (area.datas || [])) {
@@ -6321,7 +6343,7 @@ ${text}`;
                         const price = (d.nv / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
                         const rate = Math.abs(parseFloat(d.cr || 0)).toFixed(2);
                         const label = d.cd === 'KOSPI' ? 'KOSPI' : 'KOSDAQ';
-                        
+
                         tickerHtml += `
                             <div class="ticker-item cursor-pointer hover:bg-slate-800 px-2 py-1 rounded transition" onclick="openTickerTradingView('${label}')">
                                 <span class="text-slate-400">${label}</span>
@@ -6335,26 +6357,23 @@ ${text}`;
 
             tickerHtml += `<span class="text-slate-600 px-2">|</span>`;
 
-            // 2. 국내 매크로 지표 스크래핑
+            // 2. 국내 매크로 지표 파싱
             try {
-                const targetUrl = `https://rmadh6418-ai.github.io/stock-dashboard/index.html?_=${Date.now()}`;
-                const res = await fetch(targetUrl, { cache: 'no-store' });
-                if (res.ok) {
-                    const htmlText = await res.text();
-                    const doc = new DOMParser().parseFromString(htmlText, "text/html");
+                if (krHtmlText) {
+                    const doc = new DOMParser().parseFromString(krHtmlText, "text/html");
 
                     const extractMacro = (key, label) => {
                         const valEl = doc.getElementById(`val-${key}`);
                         const badgeEl = doc.getElementById(`badge-${key}`);
                         if (!valEl || !badgeEl) return '';
-                        
+
                         const val = valEl.innerText.trim();
-                        const badgeText = badgeEl.innerText.trim(); 
-                        
+                        const badgeText = badgeEl.innerText.trim();
+
                         let colorClass = 'ticker-flat';
                         if (badgeText.includes('▲') || badgeText.includes('+')) colorClass = 'ticker-up';
                         if (badgeText.includes('▼') || badgeText.includes('-')) colorClass = 'ticker-down';
-                        
+
                         const match = badgeText.match(/([▲▼+―-]\s*[\d.]+%?)/);
                         const rateStr = match ? match[1] : badgeText.split('(')[0].trim();
 
@@ -6384,12 +6403,9 @@ ${text}`;
                 console.error("국내 대시보드 스크래핑 실패:", e);
             }
 
-            // 3. 미국 및 아시아 증시 지표 스크래핑
+            // 3. 미국 및 아시아 증시 지표 파싱
             try {
-                const usTargetUrl = `https://rmadh6418-ai.github.io/us-stock-dashboard/index.html?_=${Date.now()}`;
-                const usRes = await fetch(usTargetUrl, { cache: 'no-store' });
-                if (usRes.ok) {
-                    const usHtmlText = await usRes.text();
+                if (usHtmlText) {
                     const usDoc = new DOMParser().parseFromString(usHtmlText, "text/html");
 
                     const extractUsMacroByText = (keyword, displayLabel) => {
@@ -6398,21 +6414,21 @@ ${text}`;
                             const labelEl = c.querySelector('.card-label');
                             return labelEl && labelEl.textContent.includes(keyword);
                         });
-                        
+
                         if (!targetCard) return '';
-                        
+
                         const valEl = targetCard.querySelector('.card-value');
                         const deltaEl = targetCard.querySelector('.card-delta');
-                        
+
                         if (!valEl || !deltaEl) return '';
-                        
-                        const val = valEl.textContent.trim().split('\n')[0]; 
+
+                        const val = valEl.textContent.trim().split('\n')[0];
                         const deltaText = deltaEl.textContent.trim();
-                        
+
                         let colorClass = 'ticker-flat';
                         if (deltaText.includes('▲') || deltaText.includes('+')) colorClass = 'ticker-up';
                         if (deltaText.includes('▼') || deltaText.includes('-')) colorClass = 'ticker-down';
-                        
+
                         let rateStr = deltaText;
                         const pctMatch = deltaText.match(/\((.*?)\)/);
                         if (pctMatch) {
