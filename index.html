@@ -2204,75 +2204,73 @@
                 if(savedKey) document.getElementById('apiKeyInput').value = savedKey;
             } catch(e) {}
 
-            // 🌟 1. 설정 파일 로드 (타임아웃 2초)
+            /// ⚡ 0) 로컬 캐시 먼저 복원 (0ms 즉시 표시용)
             try {
-                const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 8000);
-                const configRes = await fetch('./config.json?v=' + new Date().getTime(), { cache: 'no-store', signal: controller.signal });
-                clearTimeout(timeoutId);
-                if(configRes.ok) {
-                    const config = await configRes.json();
-                    GAS_URL = config.GAS_URL;
-                }
-            } catch(e) {
-                console.warn('config.json 로드 지연');
-            }
+                userPortfolio = JSON.parse(localStorage.getItem('userPortfolioList') || '[]').map(p => ({
+                    ticker: normalizeTicker(p.ticker),
+                    corpName: p.corpName,
+                    avgPrice: Number(p.avgPrice) || 0,
+                    investAmount: Number(p.investAmount) || 0
+                }));
+                userWatchlist = JSON.parse(localStorage.getItem('userWatchlistList') || '[]').map(w => ({
+                    ticker: normalizeTicker(w.ticker),
+                    corpName: w.corpName
+                }));
+                userTradingJournal = JSON.parse(localStorage.getItem('userTradingJournalList') || '[]').map(j => ({
+                    ...j,
+                    ticker: normalizeTicker(j.ticker)
+                }));
+                const savedStandby = localStorage.getItem('portfolioStandbyCash');
+                if (savedStandby) document.getElementById('portfolioStandbyCash').value = savedStandby;
+            } catch (e) {}
+
+            // ⚡ 1) config.json과 quant_data.json을 병렬로 동시 로드
+            const configPromise = (async () => {
+                try {
+                    const controller = new AbortController();
+                    const timeoutId = setTimeout(() => controller.abort(), 5000);
+                    const configRes = await fetch('./config.json?v=' + Date.now(), { cache: 'no-store', signal: controller.signal });
+                    clearTimeout(timeoutId);
+                    if (configRes.ok) {
+                        const config = await configRes.json();
+                        GAS_URL = config.GAS_URL;
+                    }
+                } catch (e) { console.warn('config.json 로드 지연'); }
+            })();
+
+            const quantPromise = (async () => {
+                try {
+                    const controller = new AbortController();
+                    const timeoutId = setTimeout(() => controller.abort(), 8000);
+                    const res = await fetch('./quant_data.json?v=' + Date.now(), { cache: 'no-store', signal: controller.signal });
+                    clearTimeout(timeoutId);
+                    if (res.ok) globalQuantData = await res.json();
+                } catch (e) { console.warn('quant_data.json 로드 지연'); }
+            })();
 
             generateQuickButtons('kospiQuickBtns', KOSPI200_COMPANIES, 'bg-blue-50 hover:bg-blue-600 hover:text-white text-blue-800 border-blue-200');
             generateQuickButtons('kosdaqQuickBtns', KOSDAQ150_COMPANIES, 'bg-emerald-50 hover:bg-emerald-600 hover:text-white text-emerald-800 border-emerald-200');
-            
+
             document.addEventListener('click', (e) => {
                 if (!e.target.closest('#tickerInput') && !e.target.closest('#suggestionBox')) document.getElementById('suggestionBox').classList.add('hidden');
                 if (!e.target.closest('#portSearchInput') && !e.target.closest('#portSuggestionBox')) document.getElementById('portSuggestionBox').classList.add('hidden');
                 if (!e.target.closest('#watchSearchInput') && !e.target.closest('#watchSuggestionBox')) document.getElementById('watchSuggestionBox').classList.add('hidden');
             });
 
-            // 🌟 2. 퀀트 데이터 로드 (타임아웃 3초 적용)
-            const quantPromise = (async () => {
-                try {
-                    const controller = new AbortController();
-                    const timeoutId = setTimeout(() => controller.abort(), 3000);
-                    const res = await fetch('./quant_data.json?v=' + new Date().getTime(), { cache: 'no-store', signal: controller.signal });
-                    clearTimeout(timeoutId);
-                    if(res.ok) globalQuantData = await res.json();
-                } catch(e) { console.warn('quant_data.json 로드 지연'); }
-            })();
-
-            // 🌟 3. 구글 시트와 퀀트 데이터를 병렬(동시)로 가져와서 대기 시간 절반으로 단축!
-            await Promise.all([loadFromGoogleCloud(), quantPromise]);
-            
-            renderPortfolioTable();
+            // ⚡ 2) 정적 JSON 2개만 기다린 뒤 즉시 화면 렌더링 (GAS 대기 제거!)
+            await Promise.all([configPromise, quantPromise]);
+            renderPortfolioTable();      // 내부에서 매매일지도 함께 렌더링됨
             renderWatchlistTable();
-            renderTradingJournalTable();
             renderHighScoreStocksTable();
-            startAutoRefreshTimer(); 
+            startAutoRefreshTimer();
+
+            // ⚡ 3) 구글 시트 동기화는 백그라운드에서 비동기 실행 후 화면 자동 갱신
+            loadFromGoogleCloud().then(() => {
+                renderPortfolioTable();
+                renderWatchlistTable();
+                renderHighScoreStocksTable();
+            });
         };
-
-        // =========================================================================
-        // 🌟 월~금 09:00~19:59 자동 갱신 타이머 로직
-        // =========================================================================
-        function startAutoRefreshTimer() {
-            setInterval(async () => {
-                const now = new Date();
-                const day = now.getDay();
-                const hour = now.getHours();
-                
-                if (day >= 1 && day <= 5 && hour >= 9 && hour < 20) {
-                    document.getElementById('autoRefreshStatusPort').classList.remove('hidden');
-                    document.getElementById('autoRefreshStatusWatch').classList.remove('hidden');
-
-                    if (userWatchlist.length > 0) {
-                        await refreshWatchlistPrices(true); 
-                    }
-                    if (userPortfolio.length > 0 || userTradingJournal.length > 0) {
-                        await refreshPortfolioPrices(true); 
-                    }
-                } else {
-                    document.getElementById('autoRefreshStatusPort').classList.add('hidden');
-                    document.getElementById('autoRefreshStatusWatch').classList.add('hidden');
-                }
-            }, 30000); 
-        }
         // =========================================================================
 
         async function refreshRealTimePrice() {
@@ -4142,8 +4140,11 @@
             
             // 🧭 1) 0초 즉시 초보자 퀀트 체력판 렌더링 (실시간 주가 반영)
             renderBeginnerQuantScorecard(ticker, data, lastFetchedData);
-            // 🎯 2) 단기·장기 AI 실전 트레이딩 전략 실행
-            await runGeminiAnalysisOnly(mode);
+            // 🎯 2) 단기·장기 AI 전략 & 초보자 맞춤 브리핑 동시(병렬) 실행
+            await Promise.all([
+                runGeminiAnalysisOnly(mode),
+                runBeginnerStockAnalyzer()
+            ]);
             // 🤖 3) 초보자 맞춤 AI 기업 해설 순차 실행
             await runBeginnerStockAnalyzer();
         }
@@ -6297,6 +6298,16 @@ ${text}`;
         
         async function updateRealtimeMacro() {
             let tickerHtml = '';
+
+            // ⚡ 네이버 지수 + 국내 대시보드 + 미국 대시보드 3곳 동시(병렬) 요청
+            const [indexAreas, krHtmlText, usHtmlText] = await Promise.all([
+                fetchNaverDirectJsonp("SERVICE_INDEX:KOSPI,KOSDAQ").catch(() => null),
+                fetch(`https://rmadh6418-ai.github.io/stock-dashboard/index.html?_=${Date.now()}`, { cache: 'no-store' })
+                    .then(r => r.ok ? r.text() : null).catch(() => null),
+                fetch(`https://rmadh6418-ai.github.io/us-stock-dashboard/index.html?_=${Date.now()}`, { cache: 'no-store' })
+                    .then(r => r.ok ? r.text() : null).catch(() => null)
+            ]);
+            // 이후 기존 파싱 코드에서 fetch 대신 위 indexAreas, krHtmlText, usHtmlText를 바로 사용;
             
             // 1. 코스피/코스닥 네이버 1초 단위 실시간 데이터
             const indexAreas = await fetchNaverDirectJsonp("SERVICE_INDEX:KOSPI,KOSDAQ");
