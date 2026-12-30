@@ -222,7 +222,7 @@ def fetch_daily_chart_data(session, ticker, basic_data=None):
     """
     today = _kst_now().strftime("%Y%m%d")
     tomorrow = (_kst_now() + timedelta(days=1)).strftime("%Y%m%d")
-    start_date = (_kst_now() - timedelta(days=300)).strftime("%Y%m%d")
+    start_date = (_kst_now() - timedelta(days=400)).strftime("%Y%m%d")
     by_date = {}
     source = ""
 
@@ -252,26 +252,31 @@ def fetch_daily_chart_data(session, ticker, basic_data=None):
     except Exception as exc:
         print(f"[{ticker}] 최신 차트 API 실패: {exc}")
 
-    # 2) 모바일 가격 이력 API 백업 (1단계 실패 시)
+    # 2) 모바일 가격 이력 API 백업 (1단계 실패 시 - 200일선 확보를 위해 최대 5페이지 조회)
     if not by_date:
         try:
-            url = f"https://m.stock.naver.com/api/stock/{ticker}/price?pageSize=150&page=1"
-            response = session.get(url, timeout=10)
-            response.raise_for_status()
-            payload = response.json()
-            if isinstance(payload, dict):
-                payload = payload.get("priceInfos", payload.get("items", []))
-            for item in payload if isinstance(payload, list) else []:
-                date = _normalize_yyyymmdd(
-                    item.get("localDate") or item.get("localTradedAt") or item.get("date")
-                )
-                o = _to_float(item.get("openPrice"))
-                h = _to_float(item.get("highPrice"))
-                l = _to_float(item.get("lowPrice"))
-                c = _to_float(item.get("closePrice"))
-                v = _to_float(item.get("accumulatedTradingVolume"), 0)
-                if date and all(val is not None and val > 0 for val in (o, h, l, c)):
-                    by_date[date] = (date, o, h, l, c, v or 0)
+            for page in range(1, 6):
+                url = f"https://m.stock.naver.com/api/stock/{ticker}/price?pageSize=60&page={page}"
+                response = session.get(url, timeout=10)
+                response.raise_for_status()
+                payload = response.json()
+                if isinstance(payload, dict):
+                    payload = payload.get("priceInfos", payload.get("items", []))
+                if not isinstance(payload, list) or not payload:
+                    break
+                for item in payload:
+                    date = _normalize_yyyymmdd(
+                        item.get("localDate") or item.get("localTradedAt") or item.get("date")
+                    )
+                    o = _to_float(item.get("openPrice"))
+                    h = _to_float(item.get("highPrice"))
+                    l = _to_float(item.get("lowPrice"))
+                    c = _to_float(item.get("closePrice"))
+                    v = _to_float(item.get("accumulatedTradingVolume"), 0)
+                    if date and all(val is not None and val > 0 for val in (o, h, l, c)):
+                        by_date[date] = (date, o, h, l, c, v or 0)
+                if len(by_date) >= 250:
+                    break
             if by_date:
                 source = "NAVER_PRICE_API"
         except Exception as exc:
@@ -285,7 +290,7 @@ def fetch_daily_chart_data(session, ticker, basic_data=None):
             latest_existing = max(by_date) if by_date else ""
             url = (
                 f"https://fchart.stock.naver.com/sise.nhn?symbol={ticker}"
-                f"&timeframe=day&count=180&requestType=0&_={int(time.time() * 1000)}"
+                f"&timeframe=day&count=250&requestType=0&_={int(time.time() * 1000)}"
             )
             response = session.get(url, timeout=10)
             response.raise_for_status()
@@ -378,8 +383,8 @@ def fetch_daily_chart_data(session, ticker, basic_data=None):
     if not by_date:
         raise RuntimeError(f"{ticker}: 네이버 일봉 데이터를 가져오지 못했습니다.")
 
-    # 날짜순 정렬 후 최신 150개 봉만 사용
-    rows = [by_date[d] for d in sorted(by_date)][-150:]
+    # 날짜순 정렬 후 최신 250개 봉 사용 (200일 이동평균선 계산용)
+    rows = [by_date[d] for d in sorted(by_date)][-250:]
     dates = [r[0] for r in rows]
     opens = [r[1] for r in rows]
     highs = [r[2] for r in rows]
@@ -638,7 +643,7 @@ def fetch_stock_data(name, ticker):
         "peg": "N/A", "pegDesc": "EPS 부족",
         "chartPattern": "특이 캔들 없음",  # 🌟 캔들 패턴 저장 공간 추가
         "chartDate": "-", "chartSource": "-", "chartToday": False,
-        "tech": {"ma5": "-", "ma20": "-", "ma33": "-", "ma60": "-", "ma120": "-", "rsi": "-", "macd": "-", "bbUpper": "-", "bbLower": "-"},
+        "tech": {"ma5": "-", "ma20": "-", "ma33": "-", "ma60": "-", "ma120": "-", "ma200": "-", "rsi": "-", "macd": "-", "bbUpper": "-", "bbLower": "-"},
         "finance": { "years": [], "revs": [], "ops": [], "opMs": [], "npMs": [], "debts": [], "epss": [] }
     }
     
@@ -696,6 +701,7 @@ def fetch_stock_data(name, ticker):
             if len(closes) >= 33: stock_info["tech"]["ma33"] = f"{int(sum(closes[-33:]) / 33):,}"
             if len(closes) >= 60: stock_info["tech"]["ma60"] = f"{int(sum(closes[-60:]) / 60):,}"
             if len(closes) >= 120: stock_info["tech"]["ma120"] = f"{int(sum(closes[-120:]) / 120):,}"
+            if len(closes) >= 200: stock_info["tech"]["ma200"] = f"{int(sum(closes[-200:]) / 200):,}"
 
             if len(closes) >= 15:
                 deltas = [closes[i] - closes[i-1] for i in range(1, len(closes))]
