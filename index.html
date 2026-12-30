@@ -2393,7 +2393,7 @@
 
             const matches = [];
             for (const [name, code] of Object.entries(ALL_COMPANIES)) {
-                if (name.toLowerCase().includes(input) || code.includes(input)) matches.push({ name, code });
+                if (name.toLowerCase().includes(input) || code.toLowerCase().includes(input)) matches.push({ name, code });
             }
 
             if (matches.length > 0) {
@@ -2704,7 +2704,7 @@
 
             const matches = [];
             for (const [name, code] of Object.entries(ALL_COMPANIES)) {
-                if (name.toLowerCase().includes(input) || code.includes(input)) matches.push({ name, code });
+                if (name.toLowerCase().includes(input) || code.toLowerCase().includes(input)) matches.push({ name, code });
             }
 
             if (matches.length > 0) {
@@ -2721,16 +2721,25 @@
 
         function addWatchlistItem() {
             const inputVal = document.getElementById('watchSearchInput').value.trim();
-            let ticker = selectedWatchCode; let corpName = "";
+            const tickerRegex = /^(?=.*\d)[0-9A-Z]{6}$/;
+            let ticker = selectedWatchCode ? normalizeTicker(selectedWatchCode) : '';
+            let corpName = "";
 
             if (!ticker) {
-                const match = inputVal.match(/\d{6}/);
-                if (match) ticker = match[0];
-                else if (ALL_COMPANIES[inputVal]) ticker = ALL_COMPANIES[inputVal];
+                const parenMatch = inputVal.match(/\(([0-9A-Za-z]{6})\)/);
+                if (parenMatch && tickerRegex.test(parenMatch[1].toUpperCase())) {
+                    ticker = parenMatch[1].toUpperCase();
+                } else if (ALL_COMPANIES[inputVal]) {
+                    ticker = ALL_COMPANIES[inputVal];
+                } else {
+                    const numMatch = inputVal.match(/\d{6}/);
+                    if (numMatch) ticker = numMatch[0];
+                    else if (tickerRegex.test(inputVal.toUpperCase())) ticker = inputVal.toUpperCase();
+                }
             }
-            corpName = CODE_TO_NAME[ticker] || inputVal;
+            corpName = CODE_TO_NAME[ticker] || inputVal.replace(/\s*\([^)]*\)/g, '').trim();
 
-            if (!ticker || !/^\d{6}$/.test(ticker)) { notifyUser('목록에서 유효한 종목명을 선택해주세요.'); return; }
+            if (!ticker || !tickerRegex.test(ticker)) { notifyUser('목록에서 유효한 종목명을 선택해주세요.'); return; }
 
             const existingIndex = userWatchlist.findIndex(p => p.ticker === ticker);
             if (existingIndex >= 0) {
@@ -3345,7 +3354,7 @@
 
             const matches = [];
             for (const [name, code] of Object.entries(ALL_COMPANIES)) {
-                if (name.toLowerCase().includes(input) || code.includes(input)) matches.push({ name, code });
+                if (name.toLowerCase().includes(input) || code.toLowerCase().includes(input)) matches.push({ name, code });
             }
             if (matches.length > 0) {
                 box.innerHTML = matches.map(m => `<div onclick="selectCompany('${m.name}', '${m.code}')" class="p-3 hover:bg-blue-50 cursor-pointer flex justify-between items-center border-b text-sm"><span class="font-bold text-slate-800">${m.name}</span><span class="text-xs bg-slate-100 text-slate-600 px-2 py-0.5 rounded font-mono">${m.code}</span></div>`).join('');
@@ -3715,8 +3724,9 @@
             
             try {
                 let safeCorpName = corpName.replace(/\s*\([^)]*\)/g, '').trim();
-                if (/^\d{6}$/.test(safeCorpName) && typeof CODE_TO_NAME !== 'undefined' && CODE_TO_NAME[safeCorpName]) {
-                    safeCorpName = CODE_TO_NAME[safeCorpName];
+                const upperCode = safeCorpName.toUpperCase();
+                if (/^(?=.*\d)[0-9A-Z]{6}$/.test(upperCode) && typeof CODE_TO_NAME !== 'undefined' && CODE_TO_NAME[upperCode]) {
+                    safeCorpName = CODE_TO_NAME[upperCode];
                 }
 
                 const newsAliases = {
@@ -3848,20 +3858,34 @@
             document.getElementById('simPerResult').textContent = '-';
             document.getElementById('simPbrResult').textContent = '-';
 
-            if (inputEl.dataset.selectedCode && /^\d{6}$/.test(inputEl.dataset.selectedCode)) {
-                ticker = inputEl.dataset.selectedCode; corpName = CODE_TO_NAME[ticker] || inputRaw;
-            } else if (ALL_COMPANIES[inputRaw]) { ticker = ALL_COMPANIES[inputRaw]; corpName = inputRaw;
+            const tickerRegex = /^(?=.*\d)[0-9A-Z]{6}$/;
+
+            if (inputEl.dataset.selectedCode && tickerRegex.test(inputEl.dataset.selectedCode.toUpperCase())) {
+                ticker = inputEl.dataset.selectedCode.toUpperCase();
+                corpName = CODE_TO_NAME[ticker] || inputRaw;
+            } else if (ALL_COMPANIES[inputRaw]) {
+                ticker = ALL_COMPANIES[inputRaw];
+                corpName = inputRaw;
             } else {
-                const match = inputRaw.match(/\d{6}/);
-                if (match) { ticker = match[0]; corpName = CODE_TO_NAME[ticker] || "해당 기업"; }
-                else {
+                const parenMatch = inputRaw.match(/\(([0-9A-Za-z]{6})\)/);
+                const numMatch = inputRaw.match(/\d{6}/);
+                if (parenMatch && tickerRegex.test(parenMatch[1].toUpperCase())) {
+                    ticker = parenMatch[1].toUpperCase();
+                    corpName = CODE_TO_NAME[ticker] || inputRaw.replace(/\s*\([^)]*\)/g, '').trim();
+                } else if (numMatch) {
+                    ticker = numMatch[0];
+                    corpName = CODE_TO_NAME[ticker] || "해당 기업";
+                } else if (tickerRegex.test(inputRaw.toUpperCase())) {
+                    ticker = inputRaw.toUpperCase();
+                    corpName = CODE_TO_NAME[ticker] || "해당 기업";
+                } else {
                     corpName = inputRaw;
                     const found = Object.entries(ALL_COMPANIES).find(([k]) => k.toLowerCase().includes(inputRaw.toLowerCase()));
-                    if (found) { corpName = found[0]; ticker = found[1]; } else { ticker = inputRaw; }
+                    if (found) { corpName = found[0]; ticker = found[1]; } else { ticker = inputRaw.toUpperCase(); }
                 }
             }
 
-            if (!/^\d{6}$/.test(ticker)) { notifyUser('올바른 기업명을 선택하거나 종목코드 6자리를 입력해주세요.'); return; }
+            if (!tickerRegex.test(ticker)) { notifyUser('올바른 기업명을 선택하거나 종목코드 6자리를 입력해주세요.'); return; }
             if (!globalQuantData || !globalQuantData[ticker]) { notifyUser(`[${corpName}] 종목은 로컬 데이터베이스에 없습니다.`); return; }
 
             const data = globalQuantData[ticker];
